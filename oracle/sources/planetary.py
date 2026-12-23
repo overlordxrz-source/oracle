@@ -87,6 +87,7 @@ class Sentinel1:
                     extra={
                         "polarizations": p.get("sar:polarizations"),
                         "orbit_state": p.get("sat:orbit_state"),
+                        "relative_orbit": p.get("sat:relative_orbit"),
                         "mode": p.get("sar:instrument_mode"),
                         "cross_pol": vh,
                     },

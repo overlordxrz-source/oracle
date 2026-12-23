@@ -54,7 +54,9 @@ ignore = ["E731"]
 
 [tool.ruff.lint.per-file-ignores]
 "oracle/gazetteer.py" = ["E501"]     # data tables
-"oracle/live/*.py" = ["E501"]        # word lists and URLs
+"oracle/live/*.py" = ["E501"]
+"oracle/agent.py" = ["E501"]
+"scripts/*.py" = ["E501"]        # word lists and URLs
 
 [tool.pytest.ini_options]
 markers = ["live: hits real public catalogs over the network (deselect with -m 'not live')"]

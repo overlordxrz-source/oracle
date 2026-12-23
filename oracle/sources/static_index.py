@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +23,7 @@ class StaticIndex:
         self.name = name
         self.builder = builder
         self._records: list[dict] | None = None
+        self._lock = threading.Lock()
 
     @property
     def path(self) -> Path:
@@ -35,6 +37,12 @@ class StaticIndex:
     def records(self, refresh: bool = False) -> list[dict]:
         if self._records is not None and not refresh:
             return self._records
+        with self._lock:  # parallel searches must share one crawl, not start one each
+            if self._records is not None and not refresh:
+                return self._records
+            return self._load(refresh)
+
+    def _load(self, refresh: bool) -> list[dict]:
         age = self.age_days()
         if refresh or age is None or age > INDEX_MAX_AGE_DAYS:
             try:

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import io
 import json
+import os
 import tempfile
 import zlib
 from datetime import datetime, timedelta, timezone
@@ -21,6 +23,7 @@ from .detect import detect_ships
 from .geo import AOI, geocode, parse_aoi
 from .guard import check_href, check_scene
 from .imagery import NoData, chip, render_tile, transparent_png
+from .live.api import router as live_router
 from .models import Render, Scene, parse_dt
 from .search import search
 from .sources import SOURCES
@@ -28,8 +31,23 @@ from .sources.wayback import versions as wayback_versions
 
 WEB = Path(__file__).parent / "web"
 
-app = FastAPI(title="Oracle", version=__version__)
+
+@contextlib.asynccontextmanager
+async def _life(_: FastAPI):
+    """Start watching the world with the server (set ORACLE_LIVE=0 to stay offline)."""
+    h = None
+    if os.environ.get("ORACLE_LIVE", "1") not in ("0", "off", "no"):
+        from .live.hub import hub
+
+        h = hub().start()
+    yield
+    if h:
+        h.stop()
+
+
+app = FastAPI(title="Oracle", version=__version__, lifespan=_life)
 app.include_router(intel_router)
+app.include_router(live_router)
 
 
 # --------------------------------------------------------------------------- helpers

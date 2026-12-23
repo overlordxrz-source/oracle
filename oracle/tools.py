@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from .geo import AOI, parse_aoi
+from .live.tools import LIVE_TOOLS, LiveTools
 from .models import Scene, parse_dt
 from .store import Store
 
@@ -37,7 +38,7 @@ class ToolError(Exception):
 @dataclass
 class Evidence:
     id: str
-    kind: str  # observation | derived | reference
+    kind: str  # observation | derived | report | reference
     tool: str
     summary: str
     data: dict = field(default_factory=dict)
@@ -273,13 +274,14 @@ TOOLS += [
         "input_schema": _schema({**_WHERE, "scene_id": {"type": "string"}, "date": _DATE}, ["where"]),
     },
 ]
+TOOLS = LIVE_TOOLS + TOOLS
 TOOL_NAMES = {t["name"] for t in TOOLS}
 
 
 # --------------------------------------------------------------------------- toolbox
 
 
-class Toolbox:
+class Toolbox(LiveTools):
     def __init__(self, store: Store | None = None):
         self.store = store or Store()
         self.evidence: dict[str, Evidence] = {}

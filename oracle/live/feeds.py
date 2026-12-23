@@ -378,6 +378,9 @@ def parse_gdelt(raw: bytes) -> list[Signal]:
                 continue  # the two disagree about the country: don't guess
             if p.kind != "country":
                 lat, lon, place, radius = p.lat, p.lon, p.label, p.radius_km
+        elif p and p.kind == "country" and g.is_capital(place.split(",")[0]):
+            # "Drone strike in Iraq" pinned to Baghdad is GDELT's guess. Say Iraq and mean it.
+            lat, lon, place, radius = p.lat, p.lon, p.name, p.radius_km
         elif p and p.kind in ("city", "base", "region"):
             lat, lon, place, radius = p.lat, p.lon, p.label, p.radius_km
         t = datetime.strptime(r[59], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
@@ -390,11 +393,11 @@ def parse_gdelt(raw: bytes) -> list[Signal]:
     return out
 
 
-def gdelt(back: int = 1) -> list[Signal]:
-    """The latest 15-minute file, or the last ``back`` of them (to fill in history)."""
+def gdelt(back: int = 1, skip: int = 0) -> list[Signal]:
+    """The latest 15-minute file, or ``back`` of them ending ``skip`` files ago (history)."""
     head = _get(GDELT + "lastupdate.txt").text.split()[2].rsplit("/", 1)[-1]
     t = datetime.strptime(head[:14], "%Y%m%d%H%M%S")
-    names = [(t - timedelta(minutes=15 * i)).strftime("%Y%m%d%H%M%S") + ".export.CSV.zip" for i in range(back)]
+    names = [(t - timedelta(minutes=15 * i)).strftime("%Y%m%d%H%M%S") + ".export.CSV.zip" for i in range(skip, skip + back)]
 
     def one(n):
         try:

@@ -311,6 +311,7 @@ def fuse(signals: list[Signal], baseline: Baseline | None = None, heat=None, mil
                     members=[s.id for s in st.items],
                 ),
                 at,
+                baseline.days,
             )
         )  # fmt: skip
     out += _physical(phys, used, baseline, at)
@@ -353,7 +354,7 @@ def _corroborate(st: Story, phys: list[Signal], heat, mil: list[dict], jam: list
             and gap < 30
             and st.layer in ("conflict", "unrest", "disaster", "storm")
         ):
-            out.append({"kind": "outage", "weight": 0.22, "text": s.title, "id": s.id})
+            out.append({"kind": "outage", "weight": 0.1, "text": f"{s.title}; country-wide, may be unrelated", "id": s.id})
             used.add(s.id)
         elif s.layer in ("quake", "storm", "flood", "volcano") and st.layer in ("disaster", "quake", "storm", "flood", "volcano"):
             if d < max(s.radius_km, st.radius_km, 60) + 80 and gap < 48:
@@ -422,7 +423,7 @@ def _physical(phys: list[Signal], used: set[str], baseline: Baseline, at: dateti
     return out
 
 
-def _finish(s: Situation, at: datetime) -> Situation:
+def _finish(s: Situation, at: datetime, days: float = 99) -> Situation:
     age = max((at - s.last).total_seconds() / 3600, 0)
     fresh = 0.5 ** (age / HALF_LIFE_H.get(s.layer, 24))
     vague = 1 / (1 + max(s.radius_km - 150, 0) / 900)  # "the Caribbean" can't be watched
@@ -432,9 +433,11 @@ def _finish(s: Situation, at: datetime) -> Situation:
         bits.append(f"{s.outlets} outlet{'s' * (s.outlets > 1)}, {s.independent} independent")
     kinds = {x["kind"] for x in s.sensors}
     if s.reports and kinds:
-        bits.append("supported by " + ", ".join(sorted({"heat": "new heat from orbit", "outage": "an internet outage", "jamming": "GPS interference",
+        bits.append("supported by " + ", ".join(sorted({"heat": "new heat from orbit", "outage": "an internet outage in the country", "jamming": "GPS interference",
                     "air": "military aircraft nearby"}.get(k, k) for k in kinds)))  # fmt: skip
-    if s.surprise >= 0.6:
+    if s.reports and days < 3:
+        pass  # too little history to call anything usual or unusual
+    elif s.surprise >= 0.6:
         bits.append("unusual for this place")
     elif s.reports and s.surprise < 0.25:
         bits.append("common for this place")

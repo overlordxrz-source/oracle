@@ -6,12 +6,13 @@ from .base import Source, SourceInfo
 from .capella import Capella
 from .earth_search import Sentinel2
 from .maxar import Maxar
+from .openaerialmap import OpenAerialMap
 from .planetary import NAIP, Landsat, Sentinel1
 from .umbra import Umbra
 from .wayback import Wayback
 
 SOURCES: dict[str, Source] = {
-    s.info.key: s for s in (Wayback(), Maxar(), Umbra(), Capella(), NAIP(), Sentinel2(), Sentinel1(), Landsat())
+    s.info.key: s for s in (Wayback(), OpenAerialMap(), Maxar(), Umbra(), Capella(), NAIP(), Sentinel2(), Sentinel1(), Landsat())
 }
 
 __all__ = ["SOURCES", "Source", "SourceInfo", "get"]

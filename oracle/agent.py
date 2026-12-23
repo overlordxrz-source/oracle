@@ -9,6 +9,14 @@ search, ship/object/change detection, tracks, events, orbit predictions, AIS...)
 the results, decides what to check next, and stops when the question is answered. A
 manual tool loop (no hidden framework) keeps every step visible as a live trace.
 
+Every investigation starts with a scan: a fixed, instant look at the live world picked by
+the question's own words. It costs no tokens, and it means that whatever happens to the
+model afterwards (rate limit, bad key, no network) there is already evidence to answer from.
+
+Free and local models (Groq, Ollama, any OpenAI-compatible server) go through
+``oracle.llm``, with a short prompt and only the tools the question needs, so a whole
+investigation fits a free tier's ~8,000 tokens a minute.
+
 Without an LLM, a deterministic playbook runs the same tools in a fixed order chosen by
 keywords in the question and writes a templated answer, so the feature works offline.
 
@@ -35,11 +43,11 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import llm
 from .store import Store
 from .tools import TOOLS, Toolbox, ToolError
 
 MODEL = "claude-opus-5-5"
-GROQ_MODEL_DEFAULT = os.environ.get("ORACLE_GROQ_MODEL", "openai/gpt-oss-120b")
 MAX_TOOL_CALLS = 20
 MAX_TURNS = 40
 
@@ -67,6 +75,12 @@ disagree, say so. Web sources are cited automatically.
 - The object database holds earlier detections, cross-date tracks with same-object probabilities, and \
 derived events, so cheap queries (get_events, query_objects, get_tracks) can answer history questions \
 without new processing.
+
+The live world (world_now, situation, news_search, find_warships, watch_harbor, aircraft_now, sharpest_look) is \
+already watching: reports, fires, quakes, jamming, outages, military aircraft, fused and ranked. Reports are \
+claims; sensors near them in time and space are support, not proof. Fleet positions are reported regions with \
+an age. watch_harbor measures hulls at a naval base from space; the name comes from matching reports, never \
+from the image.
 
 How to investigate:
 - Make a short plan, then act. Start cheap (geocode, search_imagery, get_events/query_objects), then run the \
@@ -102,7 +116,8 @@ BOUNDARY = re.compile(
     r"licen[cs]e\s*plates?|number\s*plates?|\balpr\b|\banpr\b|face\s*recogni|facial|"
     r"\b(track|follow|find|locate|identify|stalk)\w*\s+(a|this|that|the|my|his|her|their)?\s*"
     r"(person|man|woman|girl|boy|individual|people|ex|neighbou?r|wife|husband|boyfriend|girlfriend|employee)\b|"
-    r"where\s+does\s+\w+\s+live|home\s+address|who\s+(owns|drives|lives)",
+    r"where\s+does\s+\w+\s+live|home\s+address|who\s+(owns|drives|lives)|"
+    r"\b\w+['’]s\s+(private\s+jet|yacht|car|phone)\b|private\s+jets?\s+(of|owned|belonging)",
     re.I,
 )
 BOUNDARY_ANSWER = (
@@ -188,8 +203,10 @@ def investigate(
         if BOUNDARY.search(inv.question):
             inv.engine, inv.status, inv.answer = "boundary", "declined", BOUNDARY_ANSWER
         elif use_llm is False:
+            _scan(inv, on_step)
             _playbook(inv, on_step)
         else:
+            _scan(inv, on_step)
             try:
                 _llm(inv, max_calls, effort, on_step, web)
             except _Unavailable as exc:
@@ -283,105 +300,181 @@ WEB_SEARCH = {"type": "web_search_20260209", "name": "web_search", "max_uses": 5
 
 
 def _llm(inv: Investigation, max_calls: int, effort: str, on_step, web: bool = True) -> None:
-    """Provider dispatch: Claude first, then Groq (GROQ_API_KEY)."""
+    """Claude if there are credentials for it, else the first free or local model that answers."""
     provider = os.environ.get("ORACLE_LLM_PROVIDER", "auto").lower()
     if provider in ("claude", "anthropic"):
         return _llm_claude(inv, max_calls, effort, on_step, web)
-    if provider == "groq":
-        return _llm_groq(inv, max_calls, on_step)
-    try:
-        return _llm_claude(inv, max_calls, effort, on_step, web)
-    except _Unavailable as exc_claude:
+    why = []
+    if provider == "auto":
         try:
-            return _llm_groq(inv, max_calls, on_step)
-        except _Unavailable as exc_groq:
-            raise _Unavailable(f"{exc_claude}; {exc_groq}") from None
+            return _llm_claude(inv, max_calls, effort, on_step, web)
+        except _Unavailable as exc:
+            why.append(str(exc))
+    for p in llm.providers():
+        try:
+            return _llm_compat(inv, p, max_calls, on_step)
+        except _Unavailable as exc:
+            why.append(str(exc))
+            _step(inv, on_step, "note", summary=f"{p.label}: {exc}")
+    raise _Unavailable("; ".join(why) or "no LLM configured (set GROQ_API_KEY or ANTHROPIC_API_KEY, or run Ollama)")
 
 
-def _llm_groq(inv: Investigation, max_calls: int, on_step) -> None:
-    """Groq tool loop (OpenAI-compatible chat completions). No web search."""
-    from .llm_groq import GROQ_MODEL, chat, has_credentials, to_openai_tools
+COMPACT_PROMPT = """You are Oracle, an open-source intelligence analyst. You get a question and a first batch of numbered \
+evidence. Call tools only for what is missing, then answer.
 
-    if not has_credentials():
-        raise _Unavailable("no Groq credentials (set GROQ_API_KEY)")
-    model = GROQ_MODEL
-    inv.engine = f"groq:{model}"
-    system = SYSTEM_PROMPT.format(max_calls=max_calls)
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-    messages: list[dict] = [
-        {"role": "system", "content": system},
-        {"role": "user", "content": f"Current time: {today} UTC.\n\nQuestion: {inv.question}"},
-    ]
-    tools = to_openai_tools(TOOLS)
-    calls = 0
-    final_text = ""
-    for _turn in range(MAX_TURNS):
-        try:
-            data = chat(messages, tools=tools, model=model)
-        except RuntimeError as exc:
-            if calls == 0 and ("reject" in str(exc).lower() or "credential" in str(exc).lower()):
-                raise _Unavailable(str(exc)) from None
-            if calls == 0 and ("reach" in str(exc).lower() or "rate limit" in str(exc).lower()):
-                raise _Unavailable(f"Groq API: {exc}") from None
-            raise
-        try:
-            msg = data["choices"][0]["message"]
-        except (KeyError, IndexError) as exc:
-            raise RuntimeError(f"bad Groq response: {exc}") from exc
-        content = msg.get("content") or ""
-        tool_calls = msg.get("tool_calls") or []
-        if content.strip():
-            _step(inv, on_step, "note", summary=content.strip()[:600])
-        assistant_msg: dict = {"role": "assistant", "content": content}
-        if tool_calls:
-            assistant_msg["tool_calls"] = tool_calls
-        messages.append(assistant_msg)
-        if not tool_calls:
-            final_text = content.strip()
+Rules:
+- Cite evidence ids like [E4] after every factual claim. Use only ids you were given. Never invent facts, numbers or names.
+- Keep apart: reports (news outlets claim it), observations (a sensor measured it), your inference (say likely / unlikely).
+- Satellites here see 10 m pixels: ship and aircraft names are never visible in imagery. Match size and date to reports, and say so.
+- Something nearby in space and time supports a report; it does not prove a cause.
+- No identifying or following private people, no targeting advice.
+
+Answer in under 250 words of Markdown: **Bottom line** (1-3 bullets), **Evidence**, **What we don't know**."""
+
+
+def _tools_for(q: str, want: set[str], n: int = 6) -> list[dict]:
+    """Only the tools this question could need, with one-sentence descriptions."""
+    order: list[str] = []
+    if "fleet" in want:
+        order += ["find_warships", "watch_harbor"]
+    if "aircraft" in want or "air" in want:
+        order += ["aircraft_now", "sharpest_look"]
+    order += ["world_now", "situation", "news_search"]
+    if "maritime" in want:
+        order += ["detect_ships"]
+    if want & {"change", "world"}:
+        order += ["detect_change"]
+    for k, t in (
+        ("similar", "find_similar"),
+        ("longterm", "semantic_change"),
+        ("flying", "detect_flying_aircraft"),
+        ("ground", "sharpest_look"),
+        ("passes", "next_passes"),
+    ):
+        if k in want:
+            order.insert(0, t)
+    order += ["sharpest_look", "next_passes", "detect_change"]
+    by = {t["name"]: t for t in TOOLS}
+    return [_slim(by[k]) for k in list(dict.fromkeys(order))[:n]]
+
+
+def _slim(t: dict) -> dict:
+    first = re.split(r"(?<=[a-z)])[.:]\s", t["description"], maxsplit=1)[0][:170]
+    props = {}
+    for k, v in t["input_schema"]["properties"].items():
+        if k in ("site", "scene_id", "negatives", "baseline"):
+            continue
+        props[k] = {x: v[x] for x in ("type", "enum", "items") if x in v}
+        if k == "where":
+            props[k]["description"] = "place or 'lat,lon'"
+    req = t["input_schema"]["required"]
+    return {"name": t["name"], "description": first, "input_schema": {"type": "object", "properties": props, "required": req}}
+
+
+def _digest(inv: Investigation, ids: list[str], cap: int = 2600) -> str:
+    ev = inv.toolbox.evidence
+    out, n = [], 0
+    for i in ids:
+        line = f"{i} [{ev[i].kind}] {ev[i].summary}"
+        n += len(line)
+        if n > cap:
+            out.append(f"...and {len(ids) - len(out)} more like these")
             break
-        runnable = []
-        for tc in tool_calls:
-            fn = (tc.get("function") or {})
-            name = fn.get("name", "")
-            try:
-                args = json.loads(fn.get("arguments") or "{}")
-            except json.JSONDecodeError:
-                args = {}
-            if calls < max_calls:
-                calls += 1
-                runnable.append((tc.get("id", ""), name, args))
-        with ThreadPoolExecutor(max_workers=max(1, min(4, len(runnable)))) as pool:
-            ran = list(pool.map(lambda t: _run_tool(inv, on_step, t[1], dict(t[2] or {})), runnable))
-        outs = {tid: res for (tid, _, _), res in zip(runnable, ran, strict=True)}
-        for tc in tool_calls:
-            tid = tc.get("id", "")
-            fn = (tc.get("function") or {})
-            if tid not in outs:
-                messages.append(
-                    {"role": "tool", "tool_call_id": tid, "content": "tool budget exhausted", "name": fn.get("name", "")}
-                )
-                continue
-            result, err = outs[tid]
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": tid,
-                    "name": fn.get("name", ""),
-                    "content": err if err else inv.toolbox.compact(result),
-                }
+        out.append(line)
+    return "\n".join(out)
+
+
+def _llm_compat(inv: Investigation, p, max_calls: int, on_step) -> None:
+    """Tool loop for free-tier and local models, inside ``p.budget`` tokens a request."""
+    want = intents(inv.question)
+    inv.engine = p.label
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    have = _digest(inv, list(inv.toolbox.evidence)) or "(nothing found yet)"
+    messages: list[dict] = [
+        {"role": "system", "content": COMPACT_PROMPT},
+        {"role": "user", "content": f"Time: {now} UTC\nQuestion: {inv.question}\n\nEvidence so far:\n{have}"},
+    ]
+    tools = llm.to_openai_tools(_tools_for(inv.question, want))
+    calls, text, repeats = 0, "", set()
+    max_calls = min(max_calls, 8)
+    for turn in range(7):
+        final = calls >= max_calls or turn == 6
+        try:
+            r = p.chat(messages, None if final else tools)
+        except llm.LLMError as exc:
+            if exc.kind in ("auth", "network") and turn == 0:
+                raise _Unavailable(str(exc)) from None
+            _step(inv, on_step, "note", summary=f"The model stopped ({exc}); writing the answer from the evidence instead")
+            inv.answer = _compose(
+                inv,
+                note=f"The language model was unavailable ({exc.kind}), so this answer is assembled directly from the evidence.",
             )
+            return
+        inv.engine = f"{p.name}:{r.model}"
+        if not r.calls or final:
+            text = r.text
+            break
+        if r.text:
+            _step(inv, on_step, "note", summary=r.text[:600])
+        messages.append({"role": "assistant", "content": r.text or "", "tool_calls": [
+            {"id": c["id"], "type": "function", "function": {"name": c["name"], "arguments": json.dumps(c["args"])}} for c in r.calls]})  # fmt: skip
+        todo = []
+        for c in r.calls:
+            key = (c["name"], json.dumps(c["args"], sort_keys=True))
+            c["skip"] = (
+                "you already called this; use its result"
+                if key in repeats
+                else "tool budget used up"
+                if calls >= max_calls
+                else ""
+            )
+            repeats.add(key)
+            if not c["skip"]:
+                calls += 1
+                todo.append(c)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            done = dict(
+                zip([c["id"] for c in todo], pool.map(lambda c: _run_tool(inv, on_step, c["name"], c["args"]), todo), strict=True)
+            )
+        for c in r.calls:
+            if c["skip"]:
+                body = c["skip"]
+            else:
+                res, err = done[c["id"]]
+                ids = re.findall(r'"evidence":\s*"(E\d+)"', json.dumps(res)) if res else []
+                ids = ids or re.findall(r"\bE\d+\b", json.dumps(res, default=str))[:12] if res else []
+                note = (res or {}).get("note", "")
+                body = (
+                    f"error: {err}"
+                    if err
+                    else (
+                        _digest(inv, list(dict.fromkeys(i for i in ids if i in inv.toolbox.evidence)))
+                        + (f"\nNote: {note}" if note else "")
+                    ).strip()
+                )
+                body = body or inv.toolbox.compact(res)[:1500]
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": body})
         if calls >= max_calls:
             messages.append(
-                {"role": "user", "content": "Tool budget used up. Write the final answer now from the evidence gathered."}
+                {"role": "user", "content": "No more tools. Write the final answer now from the evidence, with citations."}
             )
-    else:
-        final_text = final_text or "_(stopped: too many turns)_"
-    inv.answer = _normalize_citations(final_text) or _compose(inv, note="The model returned no text.")
-    check = check_citations(inv.answer, inv.toolbox.evidence)
+    _finish_answer(inv, text)
+
+
+def _finish_answer(inv: Investigation, text: str) -> None:
+    """Normalise citations; refuse to pass off an uncited or badly cited answer as sourced."""
+    text = _normalize_citations(text).strip()
+    if not text:
+        inv.answer = _compose(inv, note="The model returned no text, so this is assembled directly from the evidence.")
+        return
+    check = check_citations(text, inv.toolbox.evidence)
     if check["unknown"]:
-        inv.answer += (
+        text += (
             f"\n\n_Provenance check: cites unknown evidence {', '.join(check['unknown'])}; treat those claims as unsupported._"
         )
+    elif inv.toolbox.evidence and not check["cited"]:
+        text += "\n\n_Provenance check: this answer cites none of the evidence below. Treat it as the model's opinion._"
+    inv.answer = text
 
 
 def _normalize_citations(text: str) -> str:
@@ -412,7 +505,9 @@ def _llm_claude(inv: Investigation, max_calls: int, effort: str, on_step, web: b
     inv.engine = "claude"
     system = [{"type": "text", "text": SYSTEM_PROMPT.format(max_calls=max_calls), "cache_control": {"type": "ephemeral"}}]
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-    messages: list[dict] = [{"role": "user", "content": f"Current time: {today} UTC.\n\nQuestion: {inv.question}"}]
+    scan = _digest(inv, list(inv.toolbox.evidence), cap=9000)
+    scan = f"\n\nFirst look at the live picture (already registered as evidence):\n{scan}" if scan else ""
+    messages: list[dict] = [{"role": "user", "content": f"Current time: {today} UTC.\n\nQuestion: {inv.question}{scan}"}]
     calls = 0
     final_text = ""
     for _turn in range(MAX_TURNS):
@@ -523,11 +618,82 @@ def _with_citations(inv: Investigation, block) -> str:
     return block.text + "".join(f"[{i}]" for i in ids)
 
 
+# --------------------------------------------------------------------------- scan
+
+
+def _live_on() -> bool:
+    return os.environ.get("ORACLE_LIVE", "1") not in ("0", "off", "no")
+
+
+def _scan(inv: Investigation, on_step) -> None:
+    """First look, before any model: the live tools this question obviously needs."""
+    if not _live_on():
+        return
+    q, want = inv.question, intents(inv.question)
+    place = _known_place(q)
+    todo: list[tuple[str, dict]] = []
+    if "fleet" in want:
+        todo.append(("find_warships", {"query": q}))
+    if "aircraft" in want:
+        role = next((r for r in ("tanker", "surveillance", "bomber", "fighter") if r in q.lower()), None)
+        todo.append(("aircraft_now", {k: v for k, v in (("where", place), ("role", role)) if v}))
+    if "world" in want or (place and not want & {"similar", "longterm", "passes", "fleet"}):
+        todo.append(("world_now", {"where": place} if place else {}))
+    if not todo and not want and not place:
+        todo.append(("world_now", {"topic": q}))
+    if "world" in want and place:
+        todo.append(("news_search", {"where": place, "days": 5}))
+    if not todo:
+        return
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda t: _run_tool(inv, on_step, *t), todo))
+    if "fleet" in want:  # don't just report a ship: go and look at the pier
+        port = _port_to_check(inv, q)
+        if port:
+            _run_tool(inv, on_step, "watch_harbor", {"harbor": port, "months": 2})
+
+
+def _known_place(q: str) -> str | None:
+    from .gazetteer import gazetteer
+
+    m = _COORD.search(q)
+    if m:
+        return f"{m.group(1)},{m.group(2)}"
+    p = gazetteer().locate(q)
+    if p is None and (g := extract_place(q)):
+        p = gazetteer().find(g)
+    return p.name if p else None
+
+
+def _port_to_check(inv: Investigation, q: str) -> str | None:
+    """The harbour named in the question, else the one where a matching ship was last reported."""
+    from .berths import find_harbor
+
+    h = find_harbor(q)
+    if h:
+        return h.name
+    in_port = [e for e in inv.toolbox.evidence.values() if e.tool == "find_warships" and e.data.get("status") == "in port"]
+    in_port.sort(key=lambda e: (not e.data["hull"].startswith("CVN"), e.time or ""), reverse=False)
+    in_port.sort(key=lambda e: e.time or "", reverse=True)
+    in_port.sort(key=lambda e: not e.data["hull"].startswith("CVN"))
+    for e in in_port:
+        h = find_harbor(e.data["where"])
+        if h:
+            return h.name
+    return None
+
+
 # --------------------------------------------------------------------------- offline playbook
 
 _INTENTS = {
     "maritime": r"ship|vessel|boat|tanker|carrier|nav(y|al)|port\b|harbou?r|strait|anchorage|fleet|warship|"
     r"submarine|cargo|maritime|\bsea\b|dark vessel|sts|rendezvous|bay\b|gulf",
+    "fleet": r"\buss\b|warships?|navy|naval|carriers?\b|\bfleet\b|destroyer|frigate|\bcvn\b|amphib|strike group",
+    "aircraft": r"aircraft|military (?:plane|jet|flight)|tankers? (?:plane|aircraft)|bombers?|fighters?|spy plane|surveillance|reconnaissance|"
+    r"\bawacs\b|adsb|ads-b|in the air|airspace|flying",
+    "world": r"what'?s (?:happening|going on|up)|what is (?:happening|going on)|happen|latest|news|situation|today|right now|this week|update|"
+    r"brief me|briefing|overview|attack|strike|conflict|\bwar\b|crisis|escalat|protest|unrest|coup|explosion|earthquake|quake|disaster|"
+    r"jamming|gps|outage|blackout|threat|tension|hot ?spots?|worr",
     "air": r"aircraft|plane|\bjets?\b|air\s?base|airport|airfield|bomber|fighter|helicopter|runway|apron",
     "ground": r"vehicle|\bcars?\b|truck|\btanks?\b|convoy|parking|equipment|containers?",
     "change": r"chang|construct|built|build|new\b|expan|flood|fire|burn|clear|deforest|earthwork|reclam|island|"
@@ -561,14 +727,28 @@ def intents(q: str) -> set[str]:
     return {k for k, rx in _INTENTS.items() if re.search(rx, q, re.I)}
 
 
+LIVE_NAMES = {"world_now", "situation", "news_search", "find_warships", "watch_harbor", "aircraft_now", "sharpest_look"}
+
+
 def _playbook(inv: Investigation, on_step) -> None:
     inv.engine = "playbook"
     q = inv.question
     want = intents(q)
     place = extract_place(q)
     _step(inv, on_step, "note", summary=f"plan: place={place!r}, focus={sorted(want) or ['overview']}")
+    scanned = [e for e in inv.toolbox.evidence.values() if e.tool in LIVE_NAMES]
+    looks = want & {"change", "ground", "similar", "longterm", "flying", "passes"} or (
+        "maritime" in want and "fleet" not in want and place
+    )
+    if scanned and (not looks or not place or not _COORD.search(q) and "world" in want):
+        inv.answer = _compose(inv)  # the live picture answers this; imagery detectors wouldn't add to it
+        return
     if not place:
-        inv.answer = 'I couldn\'t find a place in the question. Name one ("... at Port of Fujairah") or give lat,lon.'
+        inv.answer = (
+            _compose(inv)
+            if scanned
+            else 'I couldn\'t find a place in the question. Name one ("... at Port of Fujairah") or give lat,lon.'
+        )
         return
     if _COORD.fullmatch(place.replace(" ", "")):
         lat, lon = map(float, place.split(","))
@@ -608,13 +788,59 @@ def _playbook(inv: Investigation, on_step) -> None:
     inv.answer = _compose(inv)
 
 
+def _compose_live(by_tool: dict[str, list]) -> tuple[list, list, list]:
+    bottom, shows, gaps = [], [], []
+    fleet, harbor = by_tool.get("find_warships", []), by_tool.get("watch_harbor", [])
+    if fleet:
+        if harbor:
+            h = harbor[0]
+            here = [f for f in fleet if f.data.get("status") == "in port" and f.data.get("where") == h.data.get("harbor")]
+            bottom.append(f"{h.summary} [{h.id}]")
+            if here and h.data.get("carriers"):
+                s = here[0]
+                bottom.append(
+                    f"{s.summary} [{s.id}]. The size and the report agree, so this is likely the ship in the image; its name can't be read at 10 m."
+                )
+            elif here:
+                bottom.append(
+                    f"{here[0].summary} [{here[0].id}], but no carrier-size hull is visible there: it may have sailed, or the image is older."
+                )
+            shows += [f"{e.summary} [{e.id}]" for e in harbor[1:4]]
+        else:
+            bottom.append(f"{fleet[0].summary} [{fleet[0].id}]")
+        done = " ".join(bottom)
+        shows += [f"{e.summary} [{e.id}]" for e in fleet if f"[{e.id}]" not in done][:9]
+        gaps.append(
+            "Fleet positions are regions published by USNI News, not live fixes; the Navy doesn't publish where its ships are."
+        )
+    elif harbor:
+        bottom.append(f"{harbor[0].summary} [{harbor[0].id}]")
+        shows += [f"{e.summary} [{e.id}]" for e in harbor[1:6]]
+    world = by_tool.get("world_now", [])
+    bottom += [f"{e.summary} [{e.id}]" for e in world[:3]]
+    shows += [f"{e.summary} [{e.id}]" for e in world[3:8]]
+    news = by_tool.get("news_search", []) + [e for e in by_tool.get("situation", []) if e.kind == "report"]
+    shows += [f"{e.summary} [{e.id}]" for e in news[:6]]
+    air = by_tool.get("aircraft_now", [])
+    if air:
+        bottom.append(f"{air[-1].summary} [{air[-1].id}]")
+        shows += [f"{e.summary} [{e.id}]" for e in air[:-1][:8]]
+        gaps.append("Only aircraft that broadcast, within reach of volunteer receivers, are visible.")
+    for e in by_tool.get("sharpest_look", []):
+        bottom.append(f"{e.summary} [{e.id}]")
+        gaps.append("Sub-metre free imagery is dated: it shows the place on that day, not now.")
+    if world or news:
+        gaps.append("Reports are what outlets claim; sensor signals near them are support, not proof of cause.")
+    return bottom, shows, gaps
+
+
 def _compose(inv: Investigation, note: str = "") -> str:
     """Deterministic answer from the evidence registry, every line cited."""
     ev = inv.toolbox.evidence if inv.toolbox else {}
     by_tool: dict[str, list] = {}
     for e in ev.values():
         by_tool.setdefault(e.tool, []).append(e)
-    bottom, shows, gaps = [], [], []
+    bottom, shows, gaps = _compose_live(by_tool)
     ships = [e for e in by_tool.get("detect_ships", []) if e.kind == "derived"]
     for e in ships:
         bottom.append(f"{e.summary} [{e.id}]")
@@ -653,15 +879,15 @@ def _compose(inv: Investigation, note: str = "") -> str:
         gaps.append("10 m imagery measures hull length (+/- ~20 m) but cannot identify ship type or name.")
     if change:
         gaps.append("Change classes come from spectral rules; confirm notable regions by eye in the before/after chips.")
-    if not (
+    if not bottom and not (
         ships or objs or change or any(by_tool.get(t) for t in ("find_similar", "semantic_change", "detect_flying_aircraft"))
     ):
         gaps.append("No detector produced results; the area may lack recent clear imagery.")
     passes = by_tool.get("next_passes", [])
     out = ["**Bottom line**"]
-    out += [f"- {b}" for b in bottom] or ["- Nothing conclusive from the available imagery."]
+    out += [f"- {b}" for b in bottom] or ["- Nothing conclusive from the available data."]
     if shows:
-        out += ["", "**What the imagery shows**"] + [f"- {s}" for s in shows]
+        out += ["", "**Evidence**"] + [f"- {s}" for s in shows]
     out += ["", "**Confidence and gaps**"] + [f"- {g}" for g in gaps]
     if passes:
         out += ["", "**Next looks**", f"- {passes[0].summary} [{passes[0].id}]"]
@@ -670,7 +896,8 @@ def _compose(inv: Investigation, note: str = "") -> str:
     if inv.engine == "playbook":
         out += [
             "",
-            "_Offline playbook (no LLM): fixed steps and a templated answer. Set ANTHROPIC_API_KEY or GROQ_API_KEY for an analyst-led investigation._",
+            "_Written without a language model: fixed steps, templated answer. For an analyst that plans and reasons, set "
+            "GROQ_API_KEY (free), run Ollama locally, or set ANTHROPIC_API_KEY._",
         ]
     return "\n".join(out)
 

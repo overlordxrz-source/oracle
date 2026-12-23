@@ -218,6 +218,22 @@ def _fetch(url: str, name: str):
     return path
 
 
+PROVINCES_URL = "https://download.geonames.org/export/dump/admin1CodesASCII.txt"
+_PROVINCE_WORD = re.compile(
+    r"\b(?:state|province|oblast[’']?|region|governorate|prefecture|wilaya(?:t)? de?|wilayat|department|district|county|division|"
+    r"federal|republic of|autonomous|voivodeship|canton of|provincia de|departamento de|sheng|shi|municipality|kray|krai|[’'])\b",
+    re.I,
+)
+# Provinces whose names are ordinary English words; believed only if their country is named too.
+_PLAIN_WORDS = {
+    "central", "northern", "southern", "eastern", "western", "north", "south", "east", "west", "centre", "center", "plateau", "rivers", "delta",
+    "capital", "union", "victoria", "north west", "north east", "south east", "south west", "coast", "upper", "lower", "highlands", "islands",
+    "lakes", "unity", "warrap", "cross river", "santa cruz", "san juan", "florida", "para", "maine", "amazonas", "bolivar", "independencia",
+    "national", "metro", "pool", "savannah", "savannas", "woodlands", "saint george", "saint john", "saint mary", "saint paul", "hope",
+    "midlands", "gold", "bengal", "nord", "limon", "male", "north central", "northwest", "northeast", "southeast", "southwest", "washington",
+}  # fmt: skip
+
+
 class Gazetteer:
     def __init__(self) -> None:
         self.countries: dict[str, str] = {}  # cc -> name
@@ -226,6 +242,8 @@ class Gazetteer:
         self.lat = self.lon = self.pop = np.zeros(0)
         self.by_name: dict[str, list[int]] = {}
         self.capital: dict[str, int] = {}
+        self.provinces: dict[str, list[Place]] = {}  # "borno" -> [Borno, Nigeria]
+        self._prov_cc: dict[int, str] = {}
         try:
             self._load()
         except Exception as exc:  # noqa: BLE001 - regions still work without the download
@@ -247,8 +265,10 @@ class Gazetteer:
         with zipfile.ZipFile(_fetch(CITIES_URL, "cities15000.zip")) as z:
             text = io.TextIOWrapper(z.open("cities15000.txt"), encoding="utf8").read()
         lat, lon, pop = [], [], []
+        within: dict[str, list[tuple[float, float, int]]] = {}
         for line in text.splitlines():
             f = line.split("\t")
+            within.setdefault(f"{f[8]}.{f[10]}", []).append((float(f[4]), float(f[5]), int(f[14] or 0)))
             if f[7] == "PPLX":  # a district of a city: "Saltivka" would shadow Kharkiv
                 continue
             i = len(self.names)
@@ -268,10 +288,43 @@ class Gazetteer:
                     if alt.isascii() and len(alt) >= 4 and alt[0].isupper() and " " not in alt:
                         self.by_name.setdefault(alt.lower(), []).append(i)
         self.lat, self.lon, self.pop = np.array(lat), np.array(lon), np.array(pop)
+        try:
+            self._load_provinces(within)
+        except Exception as exc:  # noqa: BLE001 - nice to have
+            log(f"  gazetteer: provinces unavailable ({type(exc).__name__})")
         flagged = set(self.capital)
         for i, cc in enumerate(self.cc):  # disputed capitals aren't flagged: use the largest city
             if cc not in flagged and (cc not in self.capital or pop[i] > pop[self.capital[cc]]):
                 self.capital[cc] = i
+
+    def _load_provinces(self, within: dict) -> None:
+        """States and provinces. News says "in Borno" far more often than it names the village.
+
+        GeoNames gives them no coordinates, so each sits at the centre of its own cities.
+        """
+        for line in _fetch(PROVINCES_URL, "admin1CodesASCII.txt").read_text(encoding="utf8").splitlines():
+            code, name, plain, _ = line.split("\t")
+            pts = within.get(code)
+            if not pts:
+                continue
+            a = np.array(pts, float)
+            w = np.sqrt(a[:, 2] + 1)
+            la, lo = float(np.average(a[:, 0], weights=w)), float(np.average(a[:, 1], weights=w))
+            r = float(np.clip(max(distance_km(la, lo, x, y) for x, y, _ in pts), 40, 250))
+            cc = code.split(".")[0]
+            short = _PROVINCE_WORD.sub("", name).strip()
+            q = Place(short, la, lo, "region", r, self.countries.get(cc, ""))
+            self._prov_cc[id(q)] = cc
+            for key in {short.lower(), _PROVINCE_WORD.sub("", plain).strip().lower()}:
+                if len(key) >= 4:
+                    self.provinces.setdefault(key, []).append(q)
+
+    def province(self, phrase: str, ccs: set[str]) -> Place | None:
+        qs = self.provinces.get(phrase.lower(), [])
+        inside = [q for q in qs if self._prov_cc[id(q)] in ccs]
+        if inside:
+            return inside[0]
+        return qs[0] if len(qs) == 1 and phrase.lower() not in _PLAIN_WORDS else None
 
     # ---------------------------------------------------------------- lookups
     def near(self, lat: float, lon: float) -> tuple[str, str]:
@@ -319,6 +372,10 @@ class Gazetteer:
             return None
         n = self.countries.get(cc, cc)
         return Place(n, float(self.lat[i]), float(self.lon[i]), "country", 400, n)
+
+    def is_capital(self, name: str) -> bool:
+        ids = self.by_name.get(name.strip().lower(), [])
+        return any(self.capital.get(self.cc[i]) == i for i in ids)
 
     def find(self, name: str, cc: str | None = None, min_pop: int = 0) -> Place | None:
         key = name.strip().lower()
@@ -393,7 +450,8 @@ class Gazetteer:
                 if n == 1 and _name_like(words, i, text) and phrase.lower() not in ("kyiv", "kiev"):
                     continue
                 p = next((q for cc in ccs if (q := self.find(phrase, cc))), None) or self.find(phrase, min_pop=250_000)
-                if p and p.kind == "city":
+                p = p or self.province(phrase, ccs)
+                if p and (p.kind == "city" or p.country):
                     p = replace(p, role=self._role(words, i, n, phrase, text))
                     found.setdefault(p.name, p)
                     used |= set(span)

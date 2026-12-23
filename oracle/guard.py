@@ -19,6 +19,10 @@ ALLOWED_HOSTS = {
     "capella-open-data.s3.us-west-2.amazonaws.com",
     "umbra-open-data-catalog.s3.us-west-2.amazonaws.com",
     "umbra-open-data-catalog.s3.amazonaws.com",
+    "oin-hotosm-temp.s3.us-east-1.amazonaws.com",
+    "oin-hotosm-temp.s3.amazonaws.com",
+    "oin-hotosm.s3.us-east-1.amazonaws.com",
+    "oin-hotosm.s3.amazonaws.com",
 }
 ALLOWED_SUFFIXES = (".blob.core.windows.net",)  # Planetary Computer storage accounts
 
