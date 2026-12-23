@@ -11,7 +11,6 @@ Env:
 
 from __future__ import annotations
 
-import json
 import os
 
 GROQ_BASE = os.environ.get("ORACLE_GROQ_BASE", "https://api.groq.com/openai/v1").rstrip("/")

@@ -20,6 +20,8 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn>=0.25",
   "sgp4>=2.22",                     # overpass prediction (pure Python, tiny)
+  "h3>=4.1",                        # GPS interference map cells
+  "websockets>=12",                 # optional live ship feed (aisstream.io)
 ]
 
 [project.optional-dependencies]
@@ -49,6 +51,10 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E731"]
+
+[tool.ruff.lint.per-file-ignores]
+"oracle/gazetteer.py" = ["E501"]     # data tables
+"oracle/live/*.py" = ["E501"]        # word lists and URLs
 
 [tool.pytest.ini_options]
 markers = ["live: hits real public catalogs over the network (deselect with -m 'not live')"]
