@@ -12,7 +12,7 @@ INDEX_DIR = CACHE_DIR / "index"
 
 # Several public endpoints (Esri, Nominatim) reject anonymous library user agents.
 # Identify honestly instead of impersonating a browser.
-USER_AGENT = os.environ.get("ORACLE_USER_AGENT", "Oracle/0.1 (+https://github.com/overlordxrz-source/oracle)")
+USER_AGENT = os.environ.get("ORACLE_USER_AGENT", "Oracle/0.5 (open-source research tool)")
 HTTP_TIMEOUT = float(os.environ.get("ORACLE_HTTP_TIMEOUT", "60"))
 
 # Re-crawl static catalogs (Maxar / Capella / Umbra) after this many days.

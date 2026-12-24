@@ -533,8 +533,11 @@ def cmd_doctor(args) -> None:
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
     row("credentials", "env var set" if has_key else "none in env (ant auth login profiles also work)")
     row("groq key", "env var set" if os.environ.get("GROQ_API_KEY") else "none in env (set GROQ_API_KEY)")
-    row("groq model", os.environ.get("ORACLE_GROQ_MODEL", "openai/gpt-oss-120b"))
-    row("llm provider", os.environ.get("ORACLE_LLM_PROVIDER", "auto (claude first, then groq)"))
+    from . import llm
+
+    row("ollama (local)", llm.local_model() or "not running, or no tool-calling model installed")
+    row("llm provider", os.environ.get("ORACLE_LLM_PROVIDER", "auto (claude, then groq, then ollama)"))
+    row("free models ready", ", ".join(p.label for p in llm.providers()) or "none; the offline playbook answers")
     print("foundation models")
     aef = CACHE_DIR / "aef"
     blocks = sum(f.stat().st_size for f in (aef / "blocks").rglob("*.npy")) if (aef / "blocks").exists() else 0
@@ -563,6 +566,10 @@ def cmd_doctor(args) -> None:
         "worldcover": "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N24E054_Map.tif",
         "celestrak (orbits)": "https://celestrak.org/NORAD/elements/gp.php?CATNR=40697&FORMAT=TLE",
         "alphaearth (source.coop)": "https://data.source.coop/tge-labs/aef/README.md",
+        "adsb.lol (aircraft)": "https://api.adsb.lol/v2/mil",
+        "gdelt (world news)": "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+        "nasa firms (heat)": "https://firms.modaps.eosdis.nasa.gov/",
+        "usgs (earthquakes)": "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/significant_hour.geojson",
         "hugging face (sen2sr)": "https://huggingface.co/api/models/tacofoundation/SEN2SR",
     }
     with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=15, follow_redirects=True) as c:

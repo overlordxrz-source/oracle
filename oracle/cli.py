@@ -289,8 +289,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(fn=cmd_index)
 
     from .cli_intel import register
+    from .live.cli import register as register_live
 
     register(sub)
+    register_live(sub)
 
     sp = sub.add_parser("serve", help="start the map web app")
     sp.add_argument("--host", default="127.0.0.1")

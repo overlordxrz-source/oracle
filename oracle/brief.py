@@ -171,34 +171,47 @@ def render_markdown(d: dict) -> str:
 
 
 def render_llm(d: dict, model: str = MODEL) -> str:
-    """Brief written by Claude (or Groq) from the digest. Raises RuntimeError if unavailable."""
+    """Brief written by Claude (or a free/local model) from the digest. Raises RuntimeError if unavailable."""
     import os
 
     provider = os.environ.get("ORACLE_LLM_PROVIDER", "auto").lower()
-    if provider == "groq":
-        return render_llm_groq(d)
+    if provider in ("groq", "ollama", "custom"):
+        return render_llm_free(d)
     try:
         return render_llm_claude(d, model)
     except RuntimeError as exc_claude:
         if provider in ("claude", "anthropic"):
             raise
         try:
-            return render_llm_groq(d)
+            return render_llm_free(d)
         except RuntimeError as exc_groq:
             raise RuntimeError(f"{exc_claude}; {exc_groq}") from None
 
 
-def render_llm_groq(d: dict) -> str:
-    """Brief written by Groq (gpt-oss-120b) from the digest."""
-    from .llm_groq import has_credentials, simple_answer
+def render_llm_free(d: dict) -> str:
+    """Brief written by a free or local model (Groq, Ollama, any OpenAI-compatible server)."""
+    from . import llm
 
-    if not has_credentials():
-        raise RuntimeError("no Groq credentials (set GROQ_API_KEY)")
+    ps = llm.providers()
+    if not ps:
+        raise RuntimeError("no free model (set GROQ_API_KEY or run Ollama)")
     payload = json.dumps(d, default=str, separators=(",", ":"))
-    try:
-        return simple_answer(SYSTEM_PROMPT, f"Digest:\n```json\n{payload}\n```\nWrite the brief.")
-    except RuntimeError as exc:
-        raise RuntimeError(f"Groq brief failed: {exc}") from exc
+    msgs = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"Digest:\n```json\n{payload}\n```\nWrite the brief."},
+    ]
+    errors = []
+    for p in ps:
+        try:
+            r = p.chat(msgs, max_tokens=min(2200, p.budget // 3))
+        except llm.LLMError as exc:
+            errors.append(f"{p.name}: {exc}")
+            continue
+        if r.text:
+            d["_engine"] = p.name
+            return r.text
+        errors.append(f"{p.name}: empty reply")
+    raise RuntimeError("; ".join(errors))
 
 
 def render_llm_claude(d: dict, model: str = MODEL) -> str:
@@ -241,32 +254,19 @@ def render_llm_claude(d: dict, model: str = MODEL) -> str:
 def brief(
     store: Store, since: datetime | None = None, sites: list[str] | None = None, use_llm: bool | None = None
 ) -> tuple[str, str]:
-    """-> (markdown, engine) where engine is "claude", "groq" or "template"."""
+    """-> (markdown, engine) where engine is "claude", a free provider's name, or "template"."""
     since = since or datetime.now(timezone.utc) - timedelta(days=7)
     d = digest(store, since, sites)
     if use_llm is not False:
         try:
             md = render_llm(d)
-            import os
-
-            engine = "groq" if os.environ.get("ORACLE_LLM_PROVIDER", "auto").lower() == "groq" else _brief_engine()
-            return md, engine
+            return md, d.get("_engine", "claude")
         except RuntimeError as exc:
             if use_llm:
                 raise
             note = f"\n\n_(LLM brief unavailable: {exc}; showing the built-in report.)_"
             return render_markdown(d) + note, "template"
     return render_markdown(d), "template"
-
-
-def _brief_engine() -> str:
-    import os
-
-    if os.environ.get("GROQ_API_KEY") and not (
-        os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
-    ):
-        return "groq"
-    return "claude"
 
 
 __all__ = ["digest", "render_markdown", "render_llm", "brief"]

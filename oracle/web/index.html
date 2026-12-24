@@ -1066,7 +1066,8 @@ async function enhanceScene(s) {
     $("#hud").style.display = "block"; $("#hudt").textContent = `${d.notice} · ${d.variant}`;
     map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
     toast(`Enhanced ×4 · <b>AI-generated detail, not evidence</b>`);
-  } catch (e) { toast(esc(e.message), true); }
+    return true;
+  } catch (e) { toast(esc(e.message), true); $("#hud").style.display = "block"; $("#hudt").textContent = `NOT sharpened, this is the plain ${s.gsd} m image · ${e.message}`; return false; }
 }
 async function airborneScene(s) {
   if (!S.aoi) return toast("Select an area first.", true);

@@ -445,20 +445,27 @@ def _finish(s: Situation, at: datetime, days: float = 99) -> Situation:
     return s
 
 
+def _overlap(a: Situation, b: Situation) -> bool:
+    """Do two titles share a word that isn't just the place name?"""
+    here = set(tokens(f"{a.place} {b.place} {a.country} {b.country}"))
+    return bool((set(tokens(a.title)) & set(tokens(b.title))) - here)
+
+
 def _dedupe(sits: list[Situation]) -> list[Situation]:
     """Near-identical neighbours (same kind, same spot, same day) fold into the stronger one."""
     keep: list[Situation] = []
     for s in sits:
         host = next(
-            (k for k in keep if _kin(s.layer, k.layer) and s.reports and k.reports and max(s.radius_km, k.radius_km) < 120
+            (k for k in keep if (s.layer == k.layer or _kin(s.layer, k.layer) and _overlap(s, k)) and s.reports and k.reports and max(s.radius_km, k.radius_km) < 120
              and distance_km(s.lat, s.lon, k.lat, k.lon) < 25 and abs((s.last - k.last).total_seconds()) < 20 * 3600), None)  # fmt: skip
         if host is None:
             keep.append(s)
             continue
         host.members += s.members
+        had = {r["outlet"] for r in host.reports}
         host.reports = (host.reports + s.reports)[:20]
-        host.outlets += s.outlets
-        host.independent += s.independent
+        # Only outlets the host didn't have yet: two stories in one city must not confirm each other.
+        host.outlets += len({r["outlet"] for r in s.reports} - had)
         host.first = min(host.first, s.first)
     return keep
 
