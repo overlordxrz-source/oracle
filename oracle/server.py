@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__
@@ -100,6 +101,9 @@ def _aoi(where: str | None, bbox: str | None, radius_km: float) -> AOI:
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
     return (WEB / "index.html").read_text()
+
+
+app.mount("/static", StaticFiles(directory=WEB), name="static")
 
 
 @app.get("/api/sources")

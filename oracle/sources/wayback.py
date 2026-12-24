@@ -12,10 +12,14 @@ attribution, under Esri's terms of use. Oracle does not bulk-download them.
 from __future__ import annotations
 
 import functools
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+import httpx
+
+from ..config import CACHE_DIR
 from ..geo import AOI, lonlat_to_tile
 from ..http import client, get_json
 from ..models import Render, Scene
@@ -26,6 +30,7 @@ TILEMAP = "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imager
 ATTRIBUTION = "Esri World Imagery Wayback; Esri, Maxar/Vantor, Earthstar Geographics, and the GIS User Community"
 # Metadata layers by resolution: 4=30cm(z19) 5=60cm(z18) 6=1.2m(z17) 7=2.4m(z16) 8=4.8m(z15)
 _META_LAYERS = (4, 5, 6, 7, 8)
+NO_META = {"captured": None, "resolution": None, "accuracy": None, "sensor": None, "provider": None}
 _FIELDS = "SRC_DATE2,SRC_RES,SRC_ACC,SRC_DESC,NICE_NAME,NICE_DESC"
 
 
@@ -51,15 +56,23 @@ def releases() -> list[dict]:
     return out
 
 
-def versions(lat: float, lon: float, zoom: int = 17, max_versions: int = 40) -> list[dict]:
+def versions(lat: float, lon: float, zoom: int = 17, max_versions: int = 60) -> list[dict]:
     """Distinct imagery captures at a point, newest first, with capture metadata."""
     rels = releases()
+    # A published release never changes, so what was read about it once stays true.
+    memo = CACHE_DIR / "wayback" / f"{lat:.4f}_{lon:.4f}.json"
+    known: dict = json.loads(memo.read_text()) if memo.exists() else {}
+    settled = lambda rel: str(rel) in known or known.get(f"tried {rel}", 0) >= 2  # noqa: E731
+    if (hit := known.get(f"walk {zoom} {max_versions} {rels[0]['release']}")) and all(settled(j) for j in hit):
+        return _unique([{**r, **known.get(str(r["release"]), NO_META)} for r in rels if r["release"] in hit])
     by_num = {r["release"]: i for i, r in enumerate(rels)}
     x, y = lonlat_to_tile(lon, lat, zoom)
-    found: list[dict] = []
-    i = 0
-    with client() as c:
-        while i < len(rels) and len(found) < max_versions:
+
+    # Each reply names the release a tile really comes from, so the archive can be walked in
+    # hops. Hops are sequential, so cut the archive into stretches and walk them side by side.
+    def walk(c, i: int, stop: int) -> list[int]:
+        out = []
+        while i < stop:
             r = c.get(TILEMAP.format(r=rels[i]["release"], z=zoom, y=y, x=x))
             if r.status_code != 200:
                 break
@@ -67,14 +80,38 @@ def versions(lat: float, lon: float, zoom: int = 17, max_versions: int = 40) -> 
             if not d.get("data") or d["data"][0] != 1:
                 break  # no imagery at this zoom in this and older releases
             src = (d.get("select") or [rels[i]["release"]])[0]
-            j = by_num.get(src, i)
-            found.append(dict(rels[j]))  # copy: releases() is cached
+            j = max(by_num.get(src, i), i)
+            out.append(j)
             i = j + 1  # skip every release that just re-served this same tile
-    with ThreadPoolExecutor(max_workers=8) as pool, client() as c:
-        for v, meta in zip(found, pool.map(lambda v: _metadata(c, v["metadata"], lat, lon), found), strict=True):
+        return out
+
+    parts = 1 if max_versions <= 5 else 10
+    cuts = [len(rels) * k // parts for k in range(parts + 1)]
+    with ThreadPoolExecutor(max_workers=parts) as pool, client() as c:
+        if parts == 1:
+            first = walk(c, 0, max(max_versions * 4, 12))
+        else:
+            first = [j for js in pool.map(lambda k: walk(c, cuts[k], cuts[k + 1]), range(parts)) for j in js]
+    found = [dict(rels[j]) for j in sorted(set(first))[:max_versions]]  # copies: releases() is cached
+    with ThreadPoolExecutor(max_workers=16) as pool, client() as c:
+        todo = [v for v in found if not settled(v["release"])]
+        for v, meta in zip(todo, pool.map(lambda v: _metadata(c, v["metadata"], lat, lon), todo), strict=True):
             v.update(meta)
-    # A zoom-17 tile changes when *any* part of it is re-imaged, so several releases can
-    # still show the same capture at this exact point. Keep one row per capture.
+            if meta["captured"]:
+                known[str(v["release"])] = meta
+            else:
+                known[f"tried {v['release']}"] = known.get(f"tried {v['release']}", 0) + 1
+    for v in found:
+        v.update(known.get(str(v["release"]), NO_META))
+    known[f"walk {zoom} {max_versions} {rels[0]['release']}"] = [v["release"] for v in found]
+    memo.parent.mkdir(parents=True, exist_ok=True)
+    memo.write_text(json.dumps(known))
+    return _unique(found)
+
+
+def _unique(found: list[dict]) -> list[dict]:
+    """A zoom-17 tile changes when any part of it is re-imaged, so several releases can still
+    show the same capture at this exact point. Keep one row per capture."""
     unique, seen = [], set()
     for v in found:
         key = (v["captured"], v["sensor"], v["resolution"]) if v["captured"] else v["release"]
@@ -98,8 +135,11 @@ def _metadata(c, layer_url: str, lat: float, lon: float) -> dict:
                     "outFields": _FIELDS,
                     "returnGeometry": "false",
                 },
+                timeout=7,
             )
             feats = r.json().get("features") or []
+        except httpx.TimeoutException:
+            break  # a sleeping server won't be faster on the next layer
         except Exception:  # noqa: BLE001 - metadata is best effort
             continue
         if feats:
@@ -116,7 +156,7 @@ def _metadata(c, layer_url: str, lat: float, lon: float) -> dict:
                 "sensor": a.get("SRC_DESC"),
                 "provider": " ".join(x for x in (a.get("NICE_DESC"), a.get("NICE_NAME")) if x),
             }
-    return {"captured": None, "resolution": None, "accuracy": None, "sensor": None, "provider": None}
+    return dict(NO_META)
 
 
 class Wayback:

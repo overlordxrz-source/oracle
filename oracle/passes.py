@@ -212,6 +212,39 @@ def next_passes(
     return out
 
 
+def ground_tracks(minutes: float = 110, step_s: float = 30.0, start: datetime | None = None) -> dict:
+    """Where every free imaging satellite is now and will be, for drawing them in motion."""
+    from sgp4.api import Satrec, jday
+
+    start = start or datetime.now(timezone.utc)
+    n = int(minutes * 60 / step_s) + 1
+    jd0, fr0 = jday(start.year, start.month, start.day, start.hour, start.minute, start.second)
+    jd, fr = np.full(n, jd0), fr0 + np.arange(n) * step_s / 86400.0
+    sats = []
+    for name, (l1, l2) in _fetch_tles().items():
+        fam = SATELLITES[name][1]
+        err, r, _ = Satrec.twoline2rv(l1, l2).sgp4_array(jd, fr)
+        if (err != 0).any():
+            continue
+        th = _gmst(jd + fr)
+        x = np.cos(th) * r[:, 0] + np.sin(th) * r[:, 1]
+        y = -np.sin(th) * r[:, 0] + np.cos(th) * r[:, 1]
+        lat = np.degrees(np.arctan2(r[:, 2], np.hypot(x, y)))
+        lon = np.degrees(np.arctan2(y, x))
+        g = GEOMETRY[fam]
+        sats.append(
+            {
+                "name": name,
+                "family": fam,
+                "alt_km": round(float(np.linalg.norm(r[0]) - EARTH_R)),
+                "swath_km": g.get("swath_km") or g["far_km"] - g["near_km"],
+                "offset_km": 0 if "swath_km" in g else (g["near_km"] + g["far_km"]) / 2,  # right of track
+                "path": [[round(float(a), 3), round(float(b), 3)] for a, b in zip(lon, lat, strict=True)],
+            }
+        )
+    return {"start": start.timestamp(), "step_s": step_s, "satellites": sats}
+
+
 def next_looks(lat: float, lon: float, days: float = 7.0) -> dict[str, dict | None]:
     """First likely acquisition per family (for briefs and the agent)."""
     res: dict[str, dict | None] = {"sentinel-2": None, "sentinel-1": None, "landsat": None}

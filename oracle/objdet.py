@@ -30,6 +30,7 @@ from pathlib import Path
 import numpy as np
 from pyproj import Transformer
 
+from . import jobs
 from .config import CACHE_DIR
 from .geo import AOI
 from .http import log
@@ -235,6 +236,7 @@ def detect_array(
     half = overlap // 2
     for i in range(0, len(todo), batch):
         chunk = todo[i : i + batch]
+        jobs.progress(f"{i * 100 // len(todo)}%")
         results = yolo.predict([t[2] for t in chunk], imgsz=tile, conf=conf, verbose=False, device=pick_device())
         for (r0, c0, _), res in zip(chunk, results, strict=True):
             # keep boxes whose centre is in this tile's core, so overlaps don't double count

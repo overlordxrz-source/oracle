@@ -7,8 +7,8 @@
 <link rel="icon" href="/favicon.ico" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
 <style>
 :root {
   color-scheme: dark;
@@ -171,8 +171,9 @@ h4 { margin: 18px 0 8px; } h4.cap { display: block; }
 .maplibregl-ctrl-group { background: var(--glass) !important; border: 1px solid var(--line) !important; box-shadow: none !important; backdrop-filter: var(--blur); border-radius: 8px !important; }
 .maplibregl-ctrl-group button + button { border-top: 1px solid var(--line) !important; }
 .maplibregl-ctrl button .maplibregl-ctrl-icon { filter: invert(1) brightness(.75); }
-.maplibregl-ctrl-attrib { background: rgba(5,5,5,.6) !important; color: var(--muted); font-size: 10px; }
-.maplibregl-ctrl-attrib a { color: var(--muted); }
+.maplibregl-ctrl-attrib { background: rgba(5,5,5,.7) !important; color: var(--text-2); font-size: 10px; }
+.maplibregl-ctrl-attrib a { color: var(--text-2); }
+.maplibregl-ctrl-attrib-button { filter: invert(1); }
 .maplibregl-ctrl-scale { background: rgba(5,5,5,.5); border-color: var(--line-3); color: var(--text-2); font: 10px var(--mono); }
 .maplibregl-popup-content { background: var(--glass-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 7px; padding: 6px 9px; font: 11px var(--mono); backdrop-filter: var(--blur); }
 .maplibregl-popup-tip { display: none; }
@@ -228,6 +229,7 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   #timeline { bottom: 70px; width: calc(100vw - 32px); } #legend, #hud { display: none !important; }
 }
 </style>
+<link rel="stylesheet" href="/static/live.css">
 </head>
 <body>
 <div id="map" aria-label="Map"></div>
@@ -244,16 +246,23 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
 </div>
 
 <div id="layers" class="glass" role="group" aria-label="Layers">
+  <button class="tg" data-live="air">Air</button>
+  <button class="tg" data-live="ships">Ships</button>
+  <button class="tg" data-live="sats" title="Free imaging satellites and what they are seeing right now">Sats</button>
+  <button class="tg" data-live="heat" title="New heat from orbit, last 24 h">Heat</button>
+  <button class="tg" data-live="jam" title="GPS interference (gpsjam.org)">Jam</button>
   <button class="tg on" data-layer="objects">Objects</button>
   <button class="tg on" data-layer="tracks">Tracks</button>
   <button class="tg on" data-layer="sites">Sites</button>
-  <button class="tg on" data-layer="evidence">Evidence</button>
   <button class="tg" data-layer="labels">Labels</button>
-  <button class="tg" data-layer="dim" title="Dim the basemap">Dim</button>
 </div>
 
 <nav id="dock" class="glass" aria-label="Views">
-  <button data-mode="ask" class="on"><i></i>Ask</button>
+  <button data-mode="world" class="on"><i></i>World</button>
+  <button data-mode="ask"><i></i>Ask</button>
+  <button data-mode="fleet"><i></i>Fleet</button>
+  <button data-mode="watch"><i></i>Watch</button>
+  <div class="sepr"></div>
   <button data-mode="imagery"><i></i>Imagery</button>
   <button data-mode="change"><i></i>Change</button>
   <button data-mode="discover"><i></i>Discover</button>
@@ -265,7 +274,25 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
 
 <aside id="sheet" class="glass">
   <!-- ASK -->
-  <section class="mode on" data-mode="ask">
+  <section class="mode on" data-mode="world">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><button class="btn sm" id="tour" style="float:right;margin-right:8px">Tour</button><h2>World, right now</h2><p id="wstat">Connecting…</p><div class="wcounts" id="wcounts"></div></div>
+    <div class="scroll"><div id="wlist"></div></div>
+  </section>
+
+  <!-- FLEET -->
+  <section class="mode" data-mode="fleet">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Fleet</h2><p>Where the US Navy's big ships are reported, and what satellites see in port.</p></div>
+    <div class="sec"><label class="l cap" for="harbor">Harbour census from Sentinel-2</label><div class="row"><select id="harbor" class="in"></select><select id="hmonths" class="in" style="flex:0 0 92px" aria-label="Months back"><option value="3">3 mo</option><option value="6" selected>6 mo</option><option value="14">14 mo</option></select><button class="btn pri" id="berthgo" style="flex:0 0 auto">Count hulls</button></div></div>
+    <div class="scroll" id="fleetlist"></div>
+  </section>
+
+  <!-- WATCH -->
+  <section class="mode" data-mode="watch">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Watch</h2><p>Oracle alerts you when something new happens inside an area.</p></div>
+    <div class="scroll" id="watchlist"></div>
+  </section>
+
+  <section class="mode" data-mode="ask">
     <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Ask</h2><p>Oracle investigates with its own tools and cites every claim.</p></div>
     <div class="scroll" id="askbody"></div>
     <div class="sec" style="border-top:1px solid var(--line);border-bottom:0">
@@ -394,6 +421,10 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   <svg id="tl" role="img" aria-label="Imagery timeline"></svg>
 </div>
 <aside id="insp" class="glass" aria-label="Inspector"><div class="ih"><h3 id="ititle"></h3><button class="x" id="iclose" aria-label="Close">×</button></div><div class="ib" id="ibody"></div></aside>
+<div id="basesw" class="glass" role="group" aria-label="Basemap"><button class="tg on" data-b="sharp">Sharpest</button><button class="tg" data-b="today">Yesterday</button><button class="tg" data-b="lights">Lights</button></div>
+<div id="replay" class="glass"><span class="when" id="rpw">LIVE</span><input id="rp" type="range" min="0" max="48" value="48" step="any" aria-label="Replay"></div>
+<div id="eyes" class="glass"><div class="bar"><b id="eyed"></b><span class="d" id="eyei"></span><span class="sp"></span><button class="btn sm" id="eyeyolo">Run YOLO</button><button class="btn sm" id="eyeprev" aria-label="Older">‹</button><button class="btn sm" id="eyeplay">Play</button><button class="btn sm" id="eyenext" aria-label="Newer">›</button><button class="x" id="eyex" aria-label="Close time machine">×</button></div><svg id="eyesvg" role="img" aria-label="Every sharp image of this point by date"></svg></div>
+<div id="lightbox"><img alt="Enlarged image"></div>
 <div id="tip"></div>
 <div id="toasts" aria-live="polite"></div>
 
@@ -432,6 +463,7 @@ async function waitJob(jid, label) {
     for (;;) {
       await sleep(1300);
       const j = await api("/api/jobs/" + jid);
+      if (t && j.progress) t.innerHTML = `<span class="spin"></span>${esc(label)} · ${esc(j.progress)}`;
       if (j.status === "done") return j.result;
       if (j.status === "error") throw new Error(j.error);
     }
@@ -447,19 +479,19 @@ const sevBadge = (s) => { const [c, l] = sevInfo(s); return `<span class="sev"><
 function status(sel, html, err = false) { $(sel).innerHTML = html; $(sel).classList.toggle("err", err); }
 
 // ------------------------------------------------------------------ state
-const S = { days: 30, aoi: null, scenes: [], cur: -1, prev: -1, classes: new Set(["vessel", "aircraft", "vehicle", "other"]), minconf: 0.3, mode: "ask",
+const S = { days: 30, aoi: null, scenes: [], cur: -1, prev: -1, classes: new Set(["vessel", "aircraft", "vehicle", "other"]), minconf: 0.3, mode: "world",
   blink: null, play: null, objects: null, inv: null, invPoll: null, engine: "auto", bengine: "auto", csrc: "sentinel-2", cbase: "recent", change: null,
   dkind: "similar", examples: [], picking: false, disc: null };
 
 // ------------------------------------------------------------------ map
 const DIM = { "raster-brightness-max": 0.62, "raster-saturation": -0.45, "raster-contrast": 0.08 };
 const map = new maplibregl.Map({
-  container: "map", hash: true, attributionControl: { compact: true }, maxZoom: 21, center: [40, 22], zoom: 2.3,
+  container: "map", hash: true, attributionControl: { compact: true }, maxZoom: 22, center: [38, 24], zoom: 2.1,
   style: {
     version: 8,
     glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
     sources: {
-      esri: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 19, attribution: "Esri, Maxar/Vantor, Earthstar Geographics" },
+      esri: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false"], tileSize: 256, maxzoom: 22, attribution: "Esri, Maxar/Vantor, Earthstar Geographics" },
       ref: { type: "raster", tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, maxzoom: 19 },
     },
     layers: [{ id: "bg", type: "background", paint: { "background-color": "#050505" } }, { id: "esri", type: "raster", source: "esri", paint: DIM }],
@@ -579,6 +611,7 @@ function renderLegend(counts = {}) {
 }
 function toggleClass(k) { S.classes.has(k) ? S.classes.delete(k) : S.classes.add(k); applyObjects(); }
 async function loadStats() {
+  if (S.mode === "world") return;
   try {
     const s = await api("/api/stats");
     $("#stats").innerHTML = `<b>${s.observations.toLocaleString()}</b> obj · <b>${s.tracks.toLocaleString()}</b> trk · <b>${s.events.toLocaleString()}</b> evt`;
@@ -591,6 +624,8 @@ const QWORDS = /^(what|where|when|why|how|which|who|is|are|was|were|did|does|do|
 const looksLikeQuestion = (v) => v.includes("?") || QWORDS.test(v) || v.split(/\s+/).length > 6;
 const COORD = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
 const EXAMPLES = [
+  "What are the biggest things happening in the world right now?",
+  "Find me a US aircraft carrier",
   "What changed at Palm Jebel Ali in the last month?",
   "Are large ships waiting off Fujairah, and how many?",
   "When will Sentinel-2 next image the Strait of Hormuz?",
@@ -1306,5 +1341,6 @@ async function inspectTrack(tid, fly = false) {
 renderLegend();
 loadStats();
 </script>
+<script src="/static/live.js"></script>
 </body>
 </html>

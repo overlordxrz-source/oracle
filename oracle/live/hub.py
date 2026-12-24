@@ -14,8 +14,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from ..gazetteer import distance_km, near
 from ..http import log
-from . import feeds, fleet, fusion, movers
+from . import feeds, fleet, fusion, movers, watch
 from .db import LiveDB, days_ago
 from .model import LAYERS, Signal, now
 
@@ -72,6 +73,7 @@ class Hub:
         self.sky: list[dict] = []
         self.squawks: list[dict] = []
         self.ships: list[dict] = []  # fleet tracker
+        self.orbits: list[dict] = []  # aircraft holding a pattern
         self.jam: dict = {"date": None, "cells": []}
         self.lock = threading.RLock()
         self.dirty = threading.Event()
@@ -209,7 +211,37 @@ class Hub:
             s.imagery = looks.get(s.id) or next(iter(self.db.looks(s.id)), None)
         with self.lock:
             self.situations, self.sit_at = new, time.time()
+        try:
+            self.orbits = self._orbits()
+            watch.check(self)
+        except Exception as exc:  # noqa: BLE001 - extras must not take the picture down
+            log(f"  orbits/zones failed: {type(exc).__name__}: {exc}")
         return new
+
+    def _orbits(self) -> list[dict]:
+        """Aircraft holding a pattern, and the situation each one is closest to."""
+        out = []
+        for a, trail in self.air.trails():
+            if a["role"] in ("trainer", "other") or a.get("ground"):
+                continue
+            o = movers.orbiting(trail)
+            if not o:
+                continue
+            near_by = [
+                (distance_km(o["lat"], o["lon"], s.lat, s.lon), s)
+                for s in self.situations[:120]
+                if s.layer in ("conflict", "naval", "maritime", "unrest", "jamming")
+            ]
+            km, s = min(near_by, key=lambda x: x[0], default=(9e9, None))
+            out.append(
+                {
+                    **o,
+                    **{k: a[k] for k in ("id", "call", "type", "role", "desc")},
+                    "place": near(o["lat"], o["lon"])[0],
+                    "situation": {"id": s.id, "title": s.title, "km": round(km)} if s and km < 600 else None,
+                }
+            )
+        return out
 
     def situation(self, sid: str) -> fusion.Situation | None:
         with self.lock:
@@ -373,6 +405,8 @@ class Hub:
             },
             "feeds": [f.status() for f in self.feeds],
             "space": feeds.SPACE,
+            "orbits": self.orbits,
+            "alerts": watch.alerts(self)[:40],
             "cueing": self.cueing,
             "baseline_days": round(self.baseline.days, 1),
             "learning": self.baseline.days < 3,

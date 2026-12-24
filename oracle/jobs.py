@@ -13,6 +13,7 @@ from typing import Any
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="oracle-job")
 _jobs: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()
+_mine = threading.local()
 MAX_KEEP = 200
 
 
@@ -26,6 +27,7 @@ def submit(kind: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
                 _jobs.pop(old["id"], None)
 
     def run() -> None:
+        _mine.job = job
         job["status"] = "running"
         job["started"] = time.time()
         try:
@@ -39,6 +41,13 @@ def submit(kind: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
 
     _pool.submit(run)
     return jid
+
+
+def progress(text: str) -> None:
+    """Tell whoever waits for the running job how far it is. A no-op outside a job."""
+    job = getattr(_mine, "job", None)
+    if job is not None:
+        job["progress"] = text
 
 
 def get(jid: str) -> dict | None:

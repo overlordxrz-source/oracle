@@ -115,6 +115,11 @@ class Movers:
                 out.append(d)
             return out
 
+    def trails(self) -> list[tuple[dict, list[tuple[float, float, float]]]]:
+        """(aircraft, [(unix time, lat, lon), ...]) for everything in view."""
+        with self.lock:
+            return [(dict(v.info), list(v.trail)) for v in self.tracks.values()]
+
     def get(self, tid: str) -> dict | None:
         with self.lock:
             v = self.tracks.get(tid)

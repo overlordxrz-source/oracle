@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from .. import jobs
+from .. import jobs, passes
 from ..gazetteer import distance_km, near
-from . import cue, feeds, movers
+from . import cue, feeds, movers, watch
 from .db import days_ago
 from .hub import hub
 
@@ -176,6 +177,123 @@ def jam() -> dict:
 @router.get("/fleet")
 def fleet_list() -> dict:
     return {"ships": hub().ships, "source": "USNI News Fleet and Marine Tracker", "note": "Reported regions, not live positions."}
+
+
+# ------------------------------------------------------------------ any point, watch zones, satellites
+
+
+@router.get("/point")
+def point(
+    lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180), radius_km: float = Query(100, gt=0, le=1000)
+) -> dict:
+    """Everything Oracle knows around one point right now."""
+    h = hub()
+    km = lambda la, lo: distance_km(lat, lon, la, lo)  # noqa: E731
+    pts = feeds.HEAT.pts
+    hot = []
+    if len(pts):
+        box = pts[abs(pts[:, 0] - lat) < radius_km / 111]
+        hot = [p for p in box if km(p[0], p[1]) <= radius_km]
+    past = [s for s in h.db.signals(days_ago(14)) if km(s.lat, s.lon) <= radius_km]
+    past.sort(key=lambda s: (s.severity, s.time), reverse=True)
+    return {
+        "lat": lat,
+        "lon": lon,
+        "radius_km": radius_km,
+        "place": near(lat, lon)[0],
+        "sun": round(passes.sun_elevation(lat, lon, datetime.now(timezone.utc)), 1),
+        "situations": [
+            {"id": s.id, "title": s.title, "layer": s.layer, "score": round(s.score, 2), "km": round(km(s.lat, s.lon))}
+            for s in h.situations
+            if km(s.lat, s.lon) <= radius_km
+        ][:12],
+        "aircraft": sorted(
+            (
+                {**a, "km": round(km(a["lat"], a["lon"]))}
+                for a in h.air.snapshot()
+                if km(a["lat"], a["lon"]) <= max(radius_km, 250)
+            ),
+            key=lambda a: a["km"],
+        )[:15],
+        "ships": sum(km(a["lat"], a["lon"]) <= radius_km for a in h.sea.snapshot()),
+        "fleet": [f["name"] for f in h.ships if km(f["lat"], f["lon"]) <= f["radius_km"]],
+        "heat": {"n": len(hot), "max_mw": round(max((float(p[2]) for p in hot), default=0))},
+        "jam": max((c["share"] for c in h.jam["cells"] if km(c["lat"], c["lon"]) <= 60), default=0.0),
+        "history": [
+            {"title": s.title, "layer": s.layer, "time": s.time.isoformat(timespec="minutes"), "url": s.url, "source": s.source}
+            for s in past[:12]
+        ],
+        "n_history": len(past),
+    }
+
+
+@router.get("/eyes")
+def eyes(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)) -> dict:
+    """The time machine: every sub-metre view of a point, view-only and downloadable, by date."""
+    from ..server import encode_spec
+    from ..sources.wayback import ATTRIBUTION, versions
+    from .sharp import shots
+
+    with ThreadPoolExecutor(2) as pool:
+        fw, fs = pool.submit(versions, round(lat, 4), round(lon, 4)), pool.submit(shots, lat, lon)
+        views, errors = [], []
+        try:
+            for v in fw.result():
+                views.append({"date": v.get("captured") or v["date"], "dated": bool(v.get("captured")), "gsd": v.get("resolution"), "source": "Esri Wayback", "platform": v.get("provider") or v.get("sensor"),
+                              "tiles": v["tiles"], "attribution": ATTRIBUTION, "yolo": False})  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 - one archive down must not hide the other
+            errors.append(f"wayback: {type(exc).__name__}")
+        try:
+            for s in fs.result():
+                sc = s["scene"]
+                views.append({"date": s["date"], "dated": True, "gsd": s["gsd"], "source": s["source"], "platform": s["platform"], "tiles": None, "spec": encode_spec(sc.render),
+                              "bounds": sc.bbox, "attribution": s["attribution"], "yolo": True, "scene": sc.to_dict()})  # fmt: skip
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"open archives: {type(exc).__name__}")
+    views.sort(key=lambda v: v["date"])
+    return {"lat": lat, "lon": lon, "views": views, "errors": errors}
+
+
+@router.get("/satellites")
+def satellites() -> dict:
+    """Free imaging satellites: ground tracks for the next hour and a half."""
+    return passes.ground_tracks()
+
+
+class ZoneBody(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    radius_km: float = Field(100, gt=0, le=2000)
+    name: str = Field("", max_length=80)
+
+
+@router.get("/zones")
+def zones() -> dict:
+    h = hub()
+    al = watch.alerts(h)
+    return {
+        "zones": [
+            {**{k: v for k, v in z.items() if k != "seen"}, "alerts": sum(a["zone"] == z["id"] for a in al)}
+            for z in watch.zones(h)
+        ],
+        "alerts": al[:100],
+    }
+
+
+@router.post("/zones")
+def add_zone(body: ZoneBody) -> dict:
+    try:
+        z = watch.add(hub(), body.lat, body.lon, body.radius_km, body.name.strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {k: v for k, v in z.items() if k != "seen"}
+
+
+@router.delete("/zones/{zid}")
+def drop_zone(zid: str) -> dict:
+    if not watch.remove(hub(), zid):
+        raise HTTPException(404, "no such zone")
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ harbours
