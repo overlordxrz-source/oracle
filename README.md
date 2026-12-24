@@ -1,41 +1,36 @@
 # Oracle
 
-![Oracle map UI: Fujairah anchorage with 36 detected vessels](docs/ui.jpg)
+![Oracle: the world right now, ranked and fused](docs/world.jpg)
 
-A free satellite OSINT workbench. Ask it a question in plain language and it
-investigates with its own tools, then answers with numbered evidence you can click.
-Underneath, Oracle does nine things:
+A free, global eye. Oracle reads the world's open feeds, works out what is happening and
+where, points free satellites at it, and tells you what they saw, or that they saw nothing.
+You can ask it anything in plain language and click every claim back to its evidence.
 
-1. **Finds** the best free imagery of any point on Earth for any time window. It
-   searches 8 archives at once and ranks them by resolution, coverage and cloud.
-2. **Detects** objects in that imagery:
-   - ships on 10 m Sentinel-2 and on radar;
-   - aircraft, ships, vehicles, helicopters and storage tanks with YOLO on sub-metre
-     imagery (or your own GeoTIFF).
-3. **Tracks** objects across dates and sensors. Every link gets a *probability that
-   it's the same object*.
-4. **Raises events**: arrivals, departures, count anomalies, dark vessels, loitering
-   and fast movers, ranked by severity across as many sites as you like.
-5. **Sees change**: new construction, earthworks, land reclamation, floods, burn
-   scars and cleared ground, from optical or all-weather radar against a multi-date
-   baseline.
-6. **Knows the pattern of life** of a place: ship-to-ship rendezvous, objects where
-   the site's own history says nothing ever is, and when the next free satellite
-   pass will come.
-7. **Searches the planet like a database** with a geospatial foundation model
-   (Google DeepMind's AlphaEarth Foundations embeddings): point at one tank farm,
-   solar plant or airfield and it finds the others, or shows what changed between any
-   two years since 2017.
-8. **Sees what isn't on the ground**: aircraft *in flight* on free Sentinel-2
-   imagery, with speed and heading from the 1-second gap between its colour bands,
-   and a 4x AI super-resolution view (10 m -> 2.5 m, ESA's SEN2SR) for looking closer.
-9. **Investigates and briefs.** The Oracle agent plans, calls the tools above (in
-   parallel when it can), searches the web for context, reads the results and writes
-   an answer. Every claim cites evidence (E1, E2, ...) that traces back to a specific
-   image, detection, algorithm or source. It runs on Claude if you've configured it,
-   and as an offline playbook if not.
+No accounts, no API keys, no paid data.
 
-No accounts, no API keys, no paid data. Claude is the only optional extra.
+1. **Watches the world live.** News, military aircraft, ships, heat from
+   orbit, earthquakes, storms, GPS jamming and internet outages become one ranked list of
+   *situations*, each with a severity, a confidence and how unusual it is for that place.
+2. **Tasks the satellites by itself.** The top situations get a satellite check: before and
+   after, tested against how much that place normally changes. No image yet? It says when
+   the next free satellite passes.
+3. **Finds the sharpest image of any point** and every earlier one: a time machine down to
+   7 cm per pixel in some cities, with YOLO counting aircraft, ships and vehicles where the
+   licence allows it.
+4. **Finds the warships.** Last reported position of every US carrier and amphibious ship,
+   and a berth-by-berth log of hull lengths in 23 naval harbours, measured from space.
+5. **Guards places you care about.** Draw a zone; anything new inside it raises an alert.
+6. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
+   It runs on Claude, on Groq's free tier, on a local Ollama model, or with no model at all.
+7. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
+   dates with a same-object probability, detects change, and spots aircraft in flight on
+   10 m imagery.
+
+| A situation, with its satellite check | Time machine: San Diego, 7 cm per pixel |
+|---|---|
+| ![Situation dossier](docs/situation.jpg) | ![Time machine](docs/timemachine.jpg) |
+
+Imagery in the screenshots: Esri, Maxar/Vantor, Nearmap, Earthstar Geographics.
 
 ```
 $ oracle ask "Are there large ships waiting off Fujairah?" --no-llm
@@ -74,7 +69,8 @@ $ oracle brief --since 7d                         # ranked write-up of what chan
 ## What "free" can and can't get you
 
 You can't get free sub-metre imagery of *any* point on *any* date. Commercial satellites
-only image what someone pays for. Oracle combines every free archive and picks the best:
+only image what someone pays for. Live video from space of any spot doesn't exist for the
+public at any price. Oracle combines every free archive and picks the best:
 
 | source | resolution | coverage | revisit | licence |
 |---|---|---|---|---|
@@ -83,6 +79,7 @@ only image what someone pays for. Oracle combines every free archive and picks t
 | `maxar` | **30-50 cm** optical | ~60 disaster/crisis events, pre + post | event driven | CC BY-NC 4.0 |
 | `naip` | **30-60 cm** aerial | continental US | every 2-3 years | public domain |
 | `capella` | **0.5-1 m** radar | ~2,300 collects worldwide | irregular, 2020+ | CC BY 4.0 |
+| `openaerialmap` | **3-50 cm** drone and aerial | scattered, often disasters | irregular | CC BY 4.0 (most) |
 | `sentinel-2` | 10 m optical | **everywhere**, land + coastal seas | **2-3 days**, 2015+ | Copernicus open |
 | `sentinel-1` | 10 m radar (through cloud, at night) | everywhere | 6-12 days, 2014+ | Copernicus open |
 | `landsat` | 30 m optical | everywhere | 8 days, 1982+ | public domain |
@@ -103,9 +100,17 @@ pip install -e ".[all]"     # or: -e .  (core) | ".[ai]" (YOLO, super-res) | ".[
 oracle serve                # http://127.0.0.1:8000
 ```
 
-For Claude (the agent and briefs), set `ANTHROPIC_API_KEY` or run `ant auth login`.
-Without it, `oracle ask` runs the offline playbook and briefs use the built-in report.
-`oracle doctor` checks your setup: acceleration, model choice, credentials, storage,
+**The language model is optional.** Oracle uses the first of these it finds:
+
+| set up | what you get |
+|---|---|
+| `ANTHROPIC_API_KEY` (paid) | Claude: the strongest agent, with web search |
+| `GROQ_API_KEY` (free account) | Groq's free models; Oracle fits each request in their 8,000 tokens a minute and rotates between models |
+| [Ollama](https://ollama.com) running, e.g. `ollama pull qwen3` | a local model: private, no limits |
+| `ORACLE_LLM_BASE` + `ORACLE_LLM_MODEL` | any other OpenAI-compatible server |
+| nothing | an offline playbook that runs the same tools and writes a plain answer |
+
+`ORACLE_LLM_PROVIDER=claude|groq|ollama|custom` forces one. `oracle doctor` checks your setup: acceleration, model choice, credentials, storage,
 and whether every data source is reachable.
 
 ### Hardware: it adapts on its own
@@ -136,6 +141,17 @@ out. The command bar (⌘K or `/`) does two things: type a question and Oracle
 **investigates**, or type a place or `lat,lon` and it **goes** there. The views sit in a
 slim dock on the left:
 
+- **World.** The living globe. Situations in a ranked list and on the map, with military
+  aircraft, ships and imaging satellites moving in real time. Open one for its reports, the
+  sensors that agree, the before/after swipe and the test behind the verdict. A slider
+  replays the last week (only the hours Oracle was running). *Tour* flies you through the top.
+- **Any point.** Click anywhere: what is near it, when free satellites pass, the time
+  machine, the sharpest image with YOLO, and the newest Sentinel-2 pass AI-sharpened.
+- **Fleet.** Carriers and amphibious ships where they were last reported, and the harbour
+  census.
+- **Watch.** Your zones and their alerts.
+- **Basemaps.** *Sharpest* (Esri), *Yesterday* (NASA, 250 m, the whole planet daily) and
+  *Lights* (night lights).
 - **Ask.** Live investigation: every tool call appears as it runs, with its inputs,
   timing, result and the evidence it produced. Thinking summaries appear too when
   Claude is the engine. The answer's citations are pills: click one to fly to it and
@@ -179,6 +195,12 @@ arbitrary URLs.
 ## CLI
 
 ```
+# the live world
+oracle world     [WHERE] [-r KM] [--kind conflict] [-n 20]   # what is happening right now
+oracle sharp     WHERE [--no-yolo]                # every sub-metre image of a point, YOLO on the best
+oracle fleet                                      # US carriers and amphibious ships, last reported
+oracle berths    [HARBOUR] [--months 6] [-o x.png] # every hull in a naval harbour, over time
+
 # imagery
 oracle search    WHERE [-r KM] [--days N | --start D --end D | --date D] [-s a,b] [--max-cloud P] [--sort best|resolution|date|cloud]
 oracle fetch     WHERE [...] [-n 3] [--res M] [--format png,tif] [--enhance]
@@ -229,6 +251,40 @@ It posts new high-severity events to Discord or Slack.
  (8 free)            (ranked)  ships S2/SAR   (SQLite+R*Tree)  same-object p   arrivals, anomalies,   Claude /
                                YOLO-OBB                        per link        dark vessels, ...      built-in
 ```
+
+### The live world
+
+- **Reading.** Headlines from 14 newsrooms and GDELT are placed on
+  the map with an offline gazetteer (GeoNames) and sorted into conflict, maritime, unrest,
+  disaster and so on. Reports of one event are grouped by wording, place and time.
+- **Confidence** rises with *independent* outlets (copies of one wire story count once) and
+  with sensors that agree: new heat, quakes, jamming. Each is weighted, none is proof.
+- **Unusual** compares with how often that part of the world normally makes such news.
+- **The satellite verdict** asks: did this place change more than it usually does? The first
+  clear image after the event and up to six ordinary earlier ones all face the same test. The
+  event has to beat every one of them by a wide margin, and must not look like the same weeks
+  of earlier years (flooded rice fields, winter marshes). "Confirmed" also needs a later image
+  that still shows it; "likely" is one image so far.
+
+How well does the verdict work? `python scripts/validate_looks.py` runs it on known events
+and on the same places on ordinary days. Results on 24 December 2026:
+
+| 28 places, judged with free 10 m imagery | flagged | nothing seen | no usable image |
+|---|---|---|---|
+| **Real events**, places used for tuning (14) | 6 | 6 | 2 |
+| **Real events**, places held out (14) | 9 | 1 | 4 |
+| Same places, one year earlier (28) | 3 | 21 | 4 |
+| Same places, two years earlier (28) | 3 | 20 | 5 |
+
+So it saw 15 of the 22 events it could judge, and raised a flag on 6 of 47 ordinary
+days (13%). Most of those six are farmland being flooded, burnt or ploughed; the
+ground did change, but no event caused it. Read a flag as "go and look", not as proof. The
+"same season" rule was added after a first run of this test, so the one-year-earlier row
+is slightly flattering; the two-years-earlier row was run only once.
+
+It sees burn scars, big floods and large depot fires. It missed the Beirut port blast, the
+Derna flood and the Moss Landing battery fire: single buildings, short floods and anything
+under cloud are beyond free 10 m imagery. "Nothing seen" is **not** evidence that nothing happened.
 
 ### Detectors
 
@@ -466,6 +522,9 @@ Sentinel-2/NAIP pairs, on the red, green, blue and NIR bands: 10 m → 2.5 m.
     what's been reported there. Every web citation becomes numbered `report` evidence
     with its URL, kept separate from what the imagery shows. Turn it off with
     `--no-web`; if the API key doesn't allow web search, Oracle continues without it.
+- **With a free or local model**: the same loop in short form. Oracle reads the live world
+  first, sends only the tools the question needs, trims old results to fit the limit, and
+  waits or switches model when the provider says so.
 - **Offline playbook.** The same tools in a fixed order chosen from keywords in the
   question, with a templated answer.
 - **Evidence.** Every fact a tool returns is registered as evidence and labelled:
@@ -491,6 +550,14 @@ exists** is flagged dark.
 
 ## Limits (read before concluding anything)
 
+- **Situations are news, sorted by machine.** Headlines can be wrong, mislocated or
+  propaganda. Read the reports before you believe a dot.
+- **No feed is complete.** Many military aircraft fly without a transponder. Without a
+  key, ships on the live map cover the Baltic only; a free aisstream.io key
+  (`AISSTREAM_API_KEY`) adds coastal waters elsewhere. Fleet positions are
+  reported regions, up to a week old.
+- **"Any time" means any time someone took an image.** Sub-metre views are usually months
+  old. The newest view of most places is a 10 m Sentinel-2 pass a few days old.
 - 10 m pixels can't identify a ship type. A carrier, a VLCC and a large container ship
   look alike. Lengths include wake, about ±20 m on Sentinel-2 and more on radar.
 - Track probabilities are model outputs, not identification. In busy straits with 5-day
@@ -500,6 +567,8 @@ exists** is flagged dark.
 - There will be false positives (surf lines, the odd cloud streak, platforms, wind
   farms) and misses (small, dark and wooden boats). Use the image chips.
 - Wayback releases are mosaics. Check the capture date at your exact point.
+- **Live feeds:** GDELT, GeoNames (CC BY 4.0), adsb.lol (ODbL), Fintraffic Digitraffic
+  (CC BY 4.0), NASA FIRMS and GIBS, USGS, GDACS, gpsjam.org, IODA, CelesTrak and USNI News.
 - **Licences:** AlphaEarth embeddings are CC BY 4.0 ("The AlphaEarth Foundations
   Satellite Embedding dataset is produced by Google and Google DeepMind."). SEN2SR
   weights are CC0. Maxar Open Data is non-commercial. Esri imagery is display-only, with
@@ -514,7 +583,8 @@ exists** is flagged dark.
 - Embedding matches are look-alikes, not identifications: a tower block's shadows can
   resemble a tank farm. Embeddings are annual, so they describe what a place *was*
   that year.
-- Super-resolved pixels are a model's guess at sub-pixel detail: for looking, never
+- Super-resolution makes edges crisper, not more truthful: it is nowhere near a real 2.5 m
+  camera. Super-resolved pixels are a model's guess at sub-pixel detail: for looking, never
   for counting or citing.
 - Aircraft-in-flight altitudes are rough; apparent velocity is the solid measurement.
 - The agent is only as good as its tools and data. It can pick a poor area: geocoders
@@ -529,7 +599,8 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 86 offline tests: detectors, tracker, events, AIS, store, API, briefs, orbits,
+pytest              # 109 offline tests: live fusion, satellite verdict, free-LLM limits,
+                    # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked
                     # Claude: parallel tools, web citations), playbook
