@@ -45,6 +45,7 @@ def hub(tmp_path):
         ("Magnitude 7.1 earthquake strikes off Japan", None),
         ("Film review: a war story that explodes on screen", None),
         ("Stock market crash wipes out gains", None),
+        ("Porch pirate caught swiping packages, police say", None),
     ],
 )
 def test_headlines_are_sorted_into_layers(title, layer):
@@ -53,6 +54,10 @@ def test_headlines_are_sorted_into_layers(title, layer):
         assert got is None or got[0] != "conflict"
     else:
         assert got and got[0] == layer
+
+
+def test_talk_about_an_event_ranks_below_the_event():
+    assert T.classify("President touts naval blockade near Hormuz")[1] < T.classify("Two LNG tankers attacked near Hormuz")[1]
 
 
 # ------------------------------------------------------------------ fusion
@@ -177,8 +182,13 @@ def test_what_happens_every_year_is_the_season_not_the_event(monkeypatch):
     two, six = [_bands(rng, (30, 60)), _bands(rng, (30, 60))], [_bands(rng) for _ in range(6)]
     v = _judge(monkeypatch, two, six, last_year=[_bands(rng, (28, 62))])
     assert not v.seen and v.findings[0].seasonal_ha > 5
+    from oracle.live.cue import _verdict
+
+    v.after.datetime = datetime(2026, 6, 3, tzinfo=timezone.utc)
+    assert _verdict(v)[0] == "nothing" and "the season, not the event" in _verdict(v)[1]
     v = _judge(monkeypatch, two, six, last_year=[_bands(rng)])
     assert v.seen and v.findings[0].seasonal_ha == 0
+    assert _verdict(v)[0] == "confirmed" and "isn't there at this time of year" in _verdict(v)[1]
 
 
 # ------------------------------------------------------------------ free LLMs

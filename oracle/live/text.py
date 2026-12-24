@@ -47,7 +47,9 @@ _NOISE = re.compile(
     r"anniversary|years? ago|history of|historical|world war (?:i|ii|one|two)|wwii|civil war era|remember(?:s|ing)|memorial|museum|"
     r"obituary|dies aged|dies at|died aged|funeral|recipe|horoscope|stocks?|shares|nasdaq|earnings|prices? strike|strikes? (?:a )?deal|"
     r"lightning|gold strike|oil strike|opinion|editorial|column|analysis:|review:|podcast|quiz|crossword|parole|burglar\w*|robber\w*|"
-    r"invasion day|home invasions?|bodies of|no (?:immediate )?plans?|bail|curfew|charges laid|not guilty|tobacco|retail|shoplifting|organi[sz]ed crime|in brief|what to know|as it happened|week in review|roundup|files reveal|declassified|in (?:19\d\d|20[01]\d)|behind schedule|cruise line|simulators?|stabbing|stabbed|domestic violence|shoplift\w*|school shooting|gunman|bar fight|road rage|carjack\w*|manslaughter|dui)\b",
+    r"invasion day|home invasions?|bodies of|no (?:immediate )?plans?|bail|curfew|charges laid|not guilty|tobacco|retail|shoplifting|organi[sz]ed crime|in brief|what to know|as it happened|week in review|roundup|files reveal|declassified|in (?:19\d\d|20[01]\d)|behind schedule|cruise line|simulators?|stabbing|stabbed|domestic violence|shoplift\w*|school shooting|gunman|bar fight|road rage|carjack\w*|manslaughter|dui|"
+    r"porch pirates?|reality (?:star|tv)|grinch|billboards?|visa reports?|courthouse|cases involving|gao report|christmas bills|bar (?:brawl|riot)|"
+    r"explained)\b",
     re.I,
 )
 _ACQUISITION = re.compile(
@@ -60,7 +62,8 @@ _ACCIDENT = re.compile(
 )
 _HEDGE = re.compile(
     r"\b(?:vows?|threaten\w*|warns?|could|may|might|plans? to|considers?|weighs|fears?|if|would|talks|urges?|calls for|"
-    r"ahead of|deal|truce|ceasefire|peace|why|what|how|explained?|questions?|should|debate|mulls?|says|adds?|tells?)\b",
+    r"ahead of|deal|truce|ceasefire|peace|why|what|how|explained?|questions?|should|debate|mulls?|says|adds?|tells?|touts?|hails?|praises?|condemns?|slams?|blames?|proposes?|"
+    r"implications?|potential|possible|eyes|calls|recounts?|marks?|to lead|planning|record high)\b",
     re.I,
 )
 _TOLL = re.compile(
@@ -107,7 +110,7 @@ def classify(title: str, summary: str = "") -> tuple[str, float] | None:
             return None
         sev *= 0.55
     if _HEDGE.search(title):
-        sev *= 0.65  # talk about an event, not the event
+        sev *= 0.55  # talk about an event, not the event
     n = toll(f"{title}. {summary}")
     if n and layer in ("conflict", "maritime", "unrest", "disaster"):
         sev = min(1.0, sev + (0.05 if n < 5 else 0.12 if n < 20 else 0.2 if n < 100 else 0.3))
