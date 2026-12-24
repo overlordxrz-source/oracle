@@ -59,6 +59,7 @@ class Finding:
     persists: bool | None  # None: only one image after the event
     seen: bool
     blobs: list[dict] = field(default_factory=list)
+    seasonal_ha: float | None = None  # part of it that looked the same this time of year before; None = not checked
 
     @property
     def margin(self) -> float:
@@ -100,6 +101,22 @@ def scenes(aoi: AOI, event: datetime, until: datetime, source: str, back_days: i
     return after, before
 
 
+def last_seasons(aoi: AOI, scene: Scene, years: int = 2, each: int = 2) -> list[Scene]:
+    """The clearest images from the same weeks of earlier years (same orbit track for radar)."""
+    out = []
+    for y in range(1, years + 1):
+        t = scene.datetime - timedelta(days=365.25 * y)
+        found = search(aoi, t - timedelta(days=18), t + timedelta(days=18), sources=[scene.source],
+                       max_cloud=40 if scene.source == "sentinel-2" else None, limit=40, sort="date", min_coverage=0.9).scenes  # fmt: skip
+        if scene.source == "sentinel-1":
+            found = [s for s in found if all(s.extra.get(k) == scene.extra.get(k) for k in ("orbit_state", "relative_orbit"))]
+            found.sort(key=lambda s: abs((s.datetime - t).total_seconds()))
+        else:
+            found.sort(key=lambda s: ((s.cloud_cover or 0) > 10, abs((s.datetime - t).total_seconds())))
+        out += found[:each]
+    return out
+
+
 def verify(
     aoi: AOI, layer: str, event: datetime, until: datetime, source: str = "sentinel-2", res: float | None = None
 ) -> Verdict:
@@ -136,6 +153,7 @@ def verify(
     nxt = _features(got_a[1][1], got_a[1][2], source) if len(got_a) > 1 else None
     px_ha = grid.res**2 / 1e4
     findings, mask = [], np.zeros(now["valid"].shape, bool)
+    seasons: list[dict] | None = None
     for kind in kinds:
         hit = _score(kind, now, past, source)
         area = float(hit.sum()) * px_ha
@@ -154,14 +172,32 @@ def verify(
                 c = np.zeros_like(c)
             ctrl.append(float(c.sum()) * px_ha)
         clear = float(now["valid"].mean())
-        ok = (
-            area >= MIN_HA[kind]
-            and area >= MARGIN[kind] * max(ctrl) + 0.3
-            and hit.sum() / max(now["valid"].sum(), 1) <= WIDEST[kind]
-            and persists is not False
-        )
+
+        def stands(h: np.ndarray) -> bool:
+            a = float(h.sum()) * px_ha  # noqa: B023
+            return (
+                a >= MIN_HA[kind]  # noqa: B023
+                and a >= MARGIN[kind] * max(ctrl) + 0.3  # noqa: B023
+                and h.sum() / max(now["valid"].sum(), 1) <= WIDEST[kind]  # noqa: B023
+                and persists is not False  # noqa: B023
+            )
+
+        ok, seasonal = stands(hit), None
+        if ok:
+            # Rice paddies flood and marshes darken every winter. Ground that looked like this in
+            # the same weeks of an earlier year is the season, not the event. This only removes.
+            if seasons is None:
+                with ThreadPoolExecutor(8) as pool:
+                    got = [x for x in pool.map(one, last_seasons(aoi, got_a[0][0])) if x]
+                seasons = [_features(b, v, source) for _, b, v in got]
+            if seasons:
+                usual = np.any([_score(kind, y, past, source) for y in seasons], axis=0)
+                usual = ndimage.binary_dilation(usual, iterations=2)
+                seasonal = round(float((hit & usual).sum()) * px_ha, 1)
+                hit = hit & ~usual
+                ok, area = stands(hit), float(hit.sum()) * px_ha
         findings.append(
-            Finding(kind, round(area, 1), [round(c, 1) for c in ctrl], persists, bool(ok), _blobs(hit, grid) if ok else [])
+            Finding(kind, round(area, 1), [round(c, 1) for c in ctrl], persists, bool(ok), _blobs(hit, grid) if ok else [], seasonal)
         )
         if ok:
             mask |= hit

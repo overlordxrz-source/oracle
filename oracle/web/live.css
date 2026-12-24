@@ -76,3 +76,8 @@ body.dossier #basesw { opacity: 0; pointer-events: none; }
 @media (max-width: 1180px) { body.dossier #replay { display: none; } }
 @media (max-width: 900px) { #basesw { display: none; } body.world #replay { display: none; } #eyes { bottom: 70px; width: calc(100vw - 32px); } #insp.wide { width: auto; left: 16px; } }
 @media (prefers-reduced-motion: reduce) { .live-dot.beat, .st.running::before { animation: none; } }
+/* Imagery credits must always be readable. */
+.maplibregl-ctrl-attrib, .maplibregl-ctrl-attrib-inner, .maplibregl-ctrl-attrib a { color: #c9c9c9 !important; }
+#eyes { bottom: 46px; }
+@media (max-width: 900px) { #eyes { bottom: 70px; } }
+#replay { bottom: 46px; }

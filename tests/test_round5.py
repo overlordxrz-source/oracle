@@ -134,7 +134,7 @@ def _bands(rng, burnt=None, haze=0.0, n=120):
     return b, np.ones((n, n), bool)
 
 
-def _judge(monkeypatch, after, before, layer="fire"):
+def _judge(monkeypatch, after, before, layer="fire", last_year=()):
     from oracle.geo import AOI
 
     ev = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -143,6 +143,9 @@ def _judge(monkeypatch, after, before, layer="fire"):
     b = [mk(f"b{i}", ev - timedelta(days=3 + 5 * i)) for i in range(len(before))]
     data = {s.id: d for s, d in zip([*a, *b], [*after, *before], strict=True)}
     monkeypatch.setattr(verify, "scenes", lambda *_a, **_k: (a, b))
+    y = [mk(f"y{i}", ev - timedelta(days=365)) for i in range(len(last_year))]
+    data.update({s.id: d for s, d in zip(y, last_year, strict=True)})
+    monkeypatch.setattr(verify, "last_seasons", lambda *_a, **_k: y)
     monkeypatch.setattr(verify, "_read_s2", lambda s, grid: data[s.id])
     aoi = AOI.from_point(10.0, 10.0, 0.6)
     monkeypatch.setattr(verify, "Grid", SimpleNamespace(for_aoi=lambda *_a, **_k: SimpleNamespace(res=10.0, crs="EPSG:32632", transform=__import__("rasterio").transform.from_origin(5e5, 1.1e6, 10, 10), bounds=(0, 0, 1, 1), width=120, height=120)))  # fmt: skip
@@ -167,6 +170,15 @@ def test_a_place_that_always_changes_like_this_proves_nothing(monkeypatch):
     past = [_bands(rng, (70, 105)) if i == 2 else _bands(rng) for i in range(6)]
     v = _judge(monkeypatch, [_bands(rng, (30, 60))], past)
     assert not v.seen and max(v.findings[0].controls_ha) > 5
+
+
+def test_what_happens_every_year_is_the_season_not_the_event(monkeypatch):
+    rng = np.random.default_rng(4)
+    two, six = [_bands(rng, (30, 60)), _bands(rng, (30, 60))], [_bands(rng) for _ in range(6)]
+    v = _judge(monkeypatch, two, six, last_year=[_bands(rng, (28, 62))])
+    assert not v.seen and v.findings[0].seasonal_ha > 5
+    v = _judge(monkeypatch, two, six, last_year=[_bands(rng)])
+    assert v.seen and v.findings[0].seasonal_ha == 0
 
 
 # ------------------------------------------------------------------ free LLMs

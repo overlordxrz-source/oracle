@@ -3,7 +3,8 @@
     python scripts/validate_looks.py events   heldout   # real disasters, strikes and fires
     python scripts/validate_looks.py ordinary heldout   # same places, one year earlier
 
-The rules in ``oracle.live.verify`` were tuned on TUNED only; HELDOUT was run once, after.
+The rules in ``oracle.live.verify`` were tuned on TUNED only. Give a number of days instead
+of ``ordinary`` to test another offset.
 """
 
 import sys
@@ -60,7 +61,7 @@ def judge(event: tuple, days_before: int) -> list[str]:
             out.append(f"{name:22} {source:11} no verdict  {exc}")
             continue
         state = "confirmed" if any(f.persists for f in v.seen) else "likely" if v.seen else "nothing"
-        detail = "  ".join(f"{f.kind} {f.area_ha} ha vs controls {f.controls_ha}" for f in v.findings)
+        detail = "  ".join(f"{f.kind} {f.area_ha} ha vs controls {f.controls_ha}{f' seasonal {f.seasonal_ha}' if f.seasonal_ha else ''}" for f in v.findings)
         out.append(f"{name:22} {source:11} {state:11} {v.after.date}  {detail}")
     return out
 

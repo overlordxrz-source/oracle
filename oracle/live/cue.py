@@ -124,7 +124,7 @@ def _change(s, lat, lon, r, how, at: datetime | None = None) -> dict:
     return _look(
         s, lat, lon, r, how, status=status, text=text, scene_id=best.after.id, source=best.source, change_id=rid, time=best.after.datetime.isoformat(timespec="minutes"),
         before=[b.date for b in best.before], clear=round(best.clear, 2), bbox=[round(v, 5) for v in aoi.bbox], regions=[b for f in best.seen for b in f.blobs][:8],
-        test=[{"kind": f.kind, "area_ha": f.area_ha, "controls_ha": f.controls_ha, "persists": f.persists, "seen": f.seen} for f in best.findings],
+        test=[{"kind": f.kind, "area_ha": f.area_ha, "controls_ha": f.controls_ha, "seasonal_ha": f.seasonal_ha, "persists": f.persists, "seen": f.seen} for f in best.findings],
         passes=_passes(lat, lon) if status in ("likely", "nothing") else {},
     )  # fmt: skip
 
@@ -138,7 +138,10 @@ def _verdict(v) -> tuple[str, str]:
     n = len(v.before)
     if not v.seen:
         big = max(v.findings, key=lambda f: f.area_ha)
-        if big.area_ha >= 0.5 and big.persists is False:
+        season = max(v.findings, key=lambda f: f.seasonal_ha or 0)
+        if (season.seasonal_ha or 0) >= 0.5:
+            why = f"{season.seasonal_ha:g} ha of {NAMES[season.kind]}, but it looked the same in these weeks of earlier years: the season, not the event"
+        elif big.area_ha >= 0.5 and big.persists is False:
             why = f"{big.area_ha:g} ha looked different, but it was gone in the next image (smoke, cloud or shadow)"
         elif big.area_ha >= 0.5:
             why = f"{big.area_ha:g} ha looks different, but this place changes that much on ordinary days (up to {max(big.controls_ha):g} ha)"
@@ -148,10 +151,12 @@ def _verdict(v) -> tuple[str, str]:
     parts = " and ".join(f"{f.area_ha:g} ha of {NAMES[f.kind]}" for f in sorted(v.seen, key=lambda f: -f.area_ha))
     worst = max(max(f.controls_ha) for f in v.seen)
     sure = any(f.persists for f in v.seen)
+    checked = all(f.seasonal_ha is not None for f in v.seen)
+    season = ", and it isn't there at this time of year in earlier years" if checked else "; no clear image from this season in earlier years to compare"
     tail = "still there in the next image" if sure else "one image so far, a second would confirm it"
     return (
         ("confirmed" if sure else "likely"),
-        f"{head}: {parts}, {tail}. The {n} images before it never showed more than {worst:g} ha. The image can't say what caused it.",
+        f"{head}: {parts}, {tail}. The {n} images before it never showed more than {worst:g} ha{season}. The image can't say what caused it.",
     )
 
 
