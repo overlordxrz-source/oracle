@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS looks(key TEXT PRIMARY KEY, sit TEXT, t REAL, data TE
 CREATE INDEX IF NOT EXISTS looks_sit ON looks(sit);
 CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY, v TEXT);
 """
-KEEP_DAYS = {"signals": 45, "situations": 45, "movers": 14}
+KEEP_DAYS = {"signals": 45, "situations": 45, "movers": 14, "ais": 6}
 
 
 class LiveDB:
@@ -104,7 +104,7 @@ class LiveDB:
         t = time.time()
         with self.lock, self.con:
             self.con.execute("DELETE FROM signals WHERE t < ?", (t - KEEP_DAYS["signals"] * 86400,))
-            for k in ("situations", "movers"):
+            for k in ("situations", "movers", "ais"):
                 self.con.execute("DELETE FROM frames WHERE kind=? AND t < ?", (k, t - KEEP_DAYS[k] * 86400))
             self.con.execute("DELETE FROM looks WHERE t < ?", (t - 45 * 86400,))
 

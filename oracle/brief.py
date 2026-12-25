@@ -170,25 +170,25 @@ def render_markdown(d: dict) -> str:
     return "\n".join(lines)
 
 
-def render_llm(d: dict, model: str = MODEL) -> str:
+def render_llm(d: dict, model: str = MODEL, system: str = "") -> str:
     """Brief written by Claude (or a free/local model) from the digest. Raises RuntimeError if unavailable."""
     import os
 
     provider = os.environ.get("ORACLE_LLM_PROVIDER", "auto").lower()
     if provider in ("groq", "ollama", "custom"):
-        return render_llm_free(d)
+        return render_llm_free(d, system)
     try:
-        return render_llm_claude(d, model)
+        return render_llm_claude(d, model, system)
     except RuntimeError as exc_claude:
         if provider in ("claude", "anthropic"):
             raise
         try:
-            return render_llm_free(d)
+            return render_llm_free(d, system)
         except RuntimeError as exc_groq:
             raise RuntimeError(f"{exc_claude}; {exc_groq}") from None
 
 
-def render_llm_free(d: dict) -> str:
+def render_llm_free(d: dict, system: str = "") -> str:
     """Brief written by a free or local model (Groq, Ollama, any OpenAI-compatible server)."""
     from . import llm
 
@@ -197,7 +197,7 @@ def render_llm_free(d: dict) -> str:
         raise RuntimeError("no free model (set GROQ_API_KEY or run Ollama)")
     payload = json.dumps(d, default=str, separators=(",", ":"))
     msgs = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system or SYSTEM_PROMPT},
         {"role": "user", "content": f"Digest:\n```json\n{payload}\n```\nWrite the brief."},
     ]
     errors = []
@@ -214,7 +214,7 @@ def render_llm_free(d: dict) -> str:
     raise RuntimeError("; ".join(errors))
 
 
-def render_llm_claude(d: dict, model: str = MODEL) -> str:
+def render_llm_claude(d: dict, model: str = MODEL, system: str = "") -> str:
     """Brief written by Claude from the digest. Raises RuntimeError if unavailable."""
     try:
         import anthropic
@@ -226,7 +226,7 @@ def render_llm_claude(d: dict, model: str = MODEL) -> str:
         with client.beta.messages.stream(
             model=model,
             max_tokens=16000,
-            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": system or SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": f"Digest:\n```json\n{payload}\n```\nWrite the brief."}],
             thinking={"type": "adaptive"},
             output_config={"effort": "medium"},

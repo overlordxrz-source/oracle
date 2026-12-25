@@ -7,13 +7,16 @@ offshore; a 3x3 degree tile that doesn't exist is open ocean.
 
 from __future__ import annotations
 
+import hashlib
 import math
+import threading
 
 import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.warp import transform_bounds
 
+from .config import CACHE_DIR
 from .imagery import Grid, read_href
 
 WORLDCOVER = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_{tile}_Map.tif"
@@ -38,8 +41,27 @@ def water_mask(grid: Grid) -> np.ndarray | None:
     if key not in _cache:
         if len(_cache) > 32:
             _cache.clear()
-        _cache[key] = _compute(grid)
+        _cache[key] = _kept(grid, key)
     return _cache[key]
+
+
+def _kept(grid: Grid, key: tuple) -> np.ndarray | None:
+    """Coastlines don't move, so a mask is computed once and kept on disk."""
+    path = CACHE_DIR / "water" / f"{hashlib.sha1(repr(key).encode()).hexdigest()[:20]}.npy"
+    shape = (grid.height, grid.width)
+    if path.exists():
+        try:
+            return np.unpackbits(np.load(path), count=shape[0] * shape[1]).reshape(shape).astype(bool)
+        except (OSError, ValueError, EOFError):
+            path.unlink(missing_ok=True)
+    mask = _compute(grid)
+    if mask is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(f".{threading.get_ident()}.part")
+        with part.open("wb") as f:
+            np.save(f, np.packbits(mask))
+        part.replace(path)
+    return mask
 
 
 def _compute(grid: Grid) -> np.ndarray | None:

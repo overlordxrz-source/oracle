@@ -9,6 +9,7 @@ from __future__ import annotations
 import functools
 import io
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from .models import Render, Scene
 from .sources.planetary import sign as pc_sign
 
 WEB_MERCATOR = CRS.from_epsg(3857)
+BIG_READ_PX, STRIPS = 3_000_000, 12
 
 
 class NoData(Exception):
@@ -67,6 +69,21 @@ def resolve_href(href: str, render: Render) -> str:
     return pc_sign(href, render.sign) if render.sign else href
 
 
+def _read_strips(href: str, bands: list[int], win: Window, block: int) -> np.ndarray:
+    """A big remote read in parallel: horizontal strips cut on block edges, one connection each."""
+    r0, r1 = int(win.row_off), int(win.row_off + win.height)
+    step = max(math.ceil((r1 - r0) / STRIPS / block), 1) * block
+    cuts = [r0, *range((r0 // block + 1) * block + step - block, r1, step), r1]
+
+    def strip(a: int, b: int) -> np.ndarray:
+        with rasterio.open(href) as src:
+            d = src.read(bands, window=Window(win.col_off, a, win.width, b - a), masked=True)
+        return d.astype(np.float32).filled(np.nan)
+
+    with ThreadPoolExecutor(STRIPS) as pool:
+        return np.concatenate(list(pool.map(strip, cuts[:-1], cuts[1:])), axis=1)
+
+
 def read_href(
     href: str,
     grid: Grid,
@@ -86,10 +103,14 @@ def read_href(
         win = Window(c0, r0, c1 - c0, r1 - r0)
         # Read no finer than ~2x the target resolution so GDAL serves it from overviews.
         dst_res_in_src = (sb[2] - sb[0]) / grid.width
-        factor = max(1.0, dst_res_in_src / abs(src.res[0]) / 2)
+        factor = dst_res_in_src / abs(src.res[0]) / 2
+        factor = 1.0 if factor < 1.25 else factor  # no overview would serve it; averaging that little only blurs
         ow, oh = max(1, round(win.width / factor)), max(1, round(win.height / factor))
-        data = src.read(bands, window=win, out_shape=(len(bands), oh, ow), masked=True, resampling=Resampling.average)
-        arr = data.astype(np.float32).filled(np.nan)
+        if factor == 1.0 and ow * oh > BIG_READ_PX and href.startswith(("http", "/vsi")):
+            arr = _read_strips(href, bands, win, src.block_shapes[0][0])
+        else:
+            data = src.read(bands, window=win, out_shape=(len(bands), oh, ow), masked=True, resampling=Resampling.average)
+            arr = data.astype(np.float32).filled(np.nan)
         rt = src.window_transform(win) @ Affine.scale(win.width / ow, win.height / oh)
         for i in range(len(bands)):
             reproject(

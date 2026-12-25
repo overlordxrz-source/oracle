@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..gazetteer import distance_km, near
 from ..http import log
-from . import feeds, fleet, fusion, movers, watch
+from . import feeds, fleet, fusion, movers, watch, waters
 from .db import LiveDB, days_ago
 from .model import LAYERS, Signal, now
 
@@ -76,6 +76,7 @@ class Hub:
         self.orbits: list[dict] = []  # aircraft holding a pattern
         self.jam: dict = {"date": None, "cells": []}
         self.lock = threading.RLock()
+        self._shift_lock = threading.Lock()
         self.dirty = threading.Event()
         self.stop_ev = threading.Event()
         self.threads: list[threading.Thread] = []
@@ -84,7 +85,8 @@ class Hub:
         self.cue_on = cue if cue is not None else os.environ.get("ORACLE_AUTOCUE", "1") not in ("0", "off", "no")
         self.cueing: str | None = None
         self._base_day: object = None
-        self._frame_t = {"movers": 0.0, "situations": 0.0}
+        self._frame_t = {"movers": 0.0, "situations": 0.0, "ais": 0.0}
+        self.shift: str | None = None  # what the night analyst is doing
         s = self._sig
         self.feeds = [
             Feed("news", 300, s(feeds.news), "Newsrooms (14)"),
@@ -265,7 +267,7 @@ class Hub:
         self.ships = fleet.current(self.db.get("fleet_reports") or [])
         targets = [self._schedule, self._think, self._history]
         if self.cue_on:
-            targets.append(self._look)
+            targets += [self._look, self._watch]
         for f in targets:
             t = threading.Thread(target=f, name=f.__name__.strip("_"), daemon=True)
             t.start()
@@ -315,6 +317,9 @@ class Hub:
                     f.busy = True
                     f.tried = t
                     self.pool.submit(self.run_feed, f)
+            if t - self._frame_t["ais"] > waters.RECORD_EVERY and len(self.sea):
+                self._frame_t["ais"] = t
+                waters.record(self.db, self.sea.snapshot(), t)
             if t - self._frame_t["movers"] > 60 and len(self.air):
                 self._frame_t["movers"] = t
                 rows = [
@@ -354,6 +359,36 @@ class Hub:
             except Exception as exc:  # noqa: BLE001
                 log(f"  fusion failed: {type(exc).__name__}: {exc}")
             self.stop_ev.wait(5)
+
+    def _watch(self) -> None:
+        """The slow jobs, one at a time: tripwire history, dark ship hunts, the night shift."""
+        from . import night, tripwire
+
+        self.stop_ev.wait(90)
+        trip_at = 0.0
+        while not self.stop_ev.is_set():
+            try:
+                if time.time() - trip_at > 6 * 3600:
+                    trip_at = time.time()
+                    tripwire.refresh()
+                key = waters.due(self.db)
+                if key:
+                    waters.hunt_water(self.db, key)
+                if night.due(self.db):
+                    self.run_shift()
+            except Exception as exc:  # noqa: BLE001 - a failed job is retried on the next round
+                log(f"  background job failed: {type(exc).__name__}: {exc}")
+            self.stop_ev.wait(300)
+
+    def run_shift(self) -> dict:
+        from . import night
+
+        with self._shift_lock:
+            self.shift = "starting"
+            try:
+                return night.shift(self, progress=lambda s: setattr(self, "shift", s))
+            finally:
+                self.shift = None
 
     def _look(self) -> None:
         """Point satellites at the top situations, one at a time, unasked."""
@@ -408,6 +443,7 @@ class Hub:
             "orbits": self.orbits,
             "alerts": watch.alerts(self)[:40],
             "cueing": self.cueing,
+            "shift": self.shift,
             "baseline_days": round(self.baseline.days, 1),
             "learning": self.baseline.days < 3,
         }

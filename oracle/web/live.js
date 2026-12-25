@@ -191,7 +191,7 @@ function tick(force) {
     if (force || beat % 10 === 0) setSrc("l-trail", fc(L.movers.aircraft.filter((a) => a.trail?.length > 1).map((a) => ({ type: "Feature", properties: { id: a.id }, geometry: { type: "LineString", coordinates: a.trail } }))));
   }
   if (L.on.ships && (force || beat % 5 === 0)) setSrc("l-ship", fc(L.movers.ships.map((a) => point(...placed(a, 900), { id: a.id, name: a.name, sub: [a.kind, a.kt > 0.5 ? a.kt.toFixed(1) + " kt" : "stopped", a.dest ? "for " + a.dest : ""].filter(Boolean).join(" · ") }))));
-  if (L.on.sats && L.sats && !L.replay) drawSats();
+  if (L.on.sats && L.sats && !L.replay && !L.film) drawSats();
 }
 function drawSats() {
   const k = (nowS() - L.sats.start) / L.sats.step_s, pts = [], shapes = [];
@@ -282,11 +282,12 @@ function sharpCard(sh) {
 }
 const metre = (n, v) => `<div><span class="cap">${n}</span><b>${pct(v)}</b><div class="meter"><i style="width:${Math.round(v * 100)}%"></i></div></div>`;
 const passRows = (ps) => Object.values(ps || {}).filter(Boolean).sort((a, b) => a.time.localeCompare(b.time)).map((p) => `<div class="row2" style="cursor:default"><span><b>${esc(p.satellite)}</b> ${p.family === "sentinel-1" ? "radar, sees through cloud" : "optical"}</span><span class="r">${ago(p.time)} · ${esc(p.time.slice(5, 16).replace("T", " "))}Z</span></div>`).join("");
-const actions = (lat, lon, more = "") => `<div class="acts2">${more}<button class="btn sm" data-eyes="${lat},${lon}">Time machine</button><button class="btn sm" data-sharp="${lat},${lon}">Sharpest image + YOLO</button><button class="btn sm" data-fresh="${lat},${lon}" title="Newest clear Sentinel-2 image, sharpened from 10 m to 2.5 m by AI. For viewing, not evidence.">Newest image, sharpened</button><button class="btn sm" data-zone="${lat},${lon}">Watch this area</button></div><div id="extra"></div>`;
+const actions = (lat, lon, more = "") => `<div class="acts2">${more}<button class="btn sm" data-eyes="${lat},${lon}">Time machine</button><button class="btn sm" data-sharp="${lat},${lon}">Sharpest image + YOLO</button><button class="btn sm" data-fresh="${lat},${lon}" title="Newest clear Sentinel-2 image, sharpened from 10 m to 2.5 m by AI. For viewing, not evidence.">Newest image, sharpened</button><button class="btn sm" data-dmg="${lat},${lon}" title="Radar before and after a date you pick">Damage since…</button><button class="btn sm" data-zone="${lat},${lon}">Watch this area</button></div><div id="extra"></div>`;
 function armActions(el) {
   const ll = (b, k) => b.dataset[k].split(",").map(Number);
   $$("[data-eyes]", el).forEach((b) => (b.onclick = () => openEyes(...ll(b, "eyes"))));
   $$("[data-fresh]", el).forEach((b) => (b.onclick = () => freshest(...ll(b, "fresh"))));
+  $$("[data-dmg]", el).forEach((b) => (b.onclick = () => { setMode("blast"); $("#bwhere").value = b.dataset.dmg; $("#bdate").focus(); }));
   $$("[data-zone]", el).forEach((b) => (b.onclick = () => addZone(...ll(b, "zone"))));
   $$("[data-sharp]", el).forEach((b) => (b.onclick = async () => {
     const [lat, lon] = ll(b, "sharp"); b.disabled = true;
@@ -309,7 +310,7 @@ async function openSituation(id, fly = false) {
   dossier(esc(d.label), `<h2 class="dtitle">${esc(d.title)}</h2><div class="dsub">${esc(d.place)} · first ${ago(d.first)}, latest ${ago(d.last)}${d.radius_km > 3 ? ` · placed within ${Math.round(d.radius_km)} km` : ""}</div>
     <div class="three">${metre("Severity", d.severity)}${metre("Confidence", d.confidence)}${metre("Unusual", d.surprise)}</div>
     <p style="margin:0 0 12px;color:var(--text-2)">${esc(d.why)}</p>
-    ${actions(+(im?.lat ?? d.lat).toFixed(4), +(im?.lon ?? d.lon).toFixed(4), `<button class="btn sm pri" id="asksit">Ask Oracle</button>${d.watchable ? `<button class="btn sm" id="looknow">Look now</button>` : ""}`)}
+    ${actions(+(im?.lat ?? d.lat).toFixed(4), +(im?.lon ?? d.lon).toFixed(4), `<button class="btn sm pri" id="asksit">Ask Oracle</button><button class="btn sm" id="filmsit">Play as film</button>${d.watchable ? `<button class="btn sm" id="looknow">Look now</button>` : ""}`)}
     ${sat}${sharpCard(im?.sharp)}
     ${d.sensors?.length ? `<h4 class="cap">Sensors that agree</h4>${d.sensors.map((x) => `<div class="row2" style="cursor:default">${esc(typeof x === "string" ? x : x.text || x.title || JSON.stringify(x))}</div>`).join("")}` : ""}
     ${d.reports.length ? `<h4 class="cap">Reports (${d.reports.length})</h4>${d.reports.slice(0, 25).map((r) => `<a class="rep" ${/^https?:/.test(r.url || "") ? `href="${esc(r.url)}"` : ""} target="_blank" rel="noopener noreferrer">${esc(r.title)}<small>${esc(r.outlet)} · ${ago(r.time)}</small></a>`).join("")}` : ""}
@@ -317,6 +318,7 @@ async function openSituation(id, fly = false) {
     ${d.nearby?.length ? `<h4 class="cap">Also nearby</h4>${d.nearby.map((n) => `<div class="row2" data-sid="${esc(n.id)}"><span>${esc(n.title)}</span><span class="r">${n.km} km</span></div>`).join("")}` : ""}`);
   const el = $("#ibody");
   $$("[data-tr]", el).forEach((x) => (x.onclick = () => openTrack(x.dataset.tr, true))); $$("[data-sid]", el).forEach((x) => (x.onclick = () => openSituation(x.dataset.sid, true)));
+  $("#filmsit").onclick = () => filmSituation(id);
   $("#asksit").onclick = () => ask(`What is happening in ${d.place}? "${d.title}"`);
   $("#looknow")?.addEventListener("click", async (e) => { e.target.disabled = true; try { const { job } = await api(`/api/live/situation/${id}/look`, { method: "POST" }); await waitJob(job, "Checking the satellites"); if (L.sel === id) openSituation(id); } catch (x) { toast(esc(x.message), true); e.target.disabled = false; } });
 }
@@ -492,10 +494,10 @@ $("#tour").onclick = () => {
 };
 
 // ------------------------------------------------------------------ hooks into the shell
-const LIVE_MODES = ["world", "fleet", "watch", "ask"];
+const LIVE_MODES = ["world", "fleet", "watch", "ask", "brief", "trip", "dark", "blast", "clip"];
 const oldMode = setMode;
 setMode = function (m, toggle = false) { oldMode(m, toggle); document.body.classList.toggle("world", m === "world"); document.body.classList.toggle("live", LIVE_MODES.includes(m)); if (m === "world") renderWorld(); if (m === "fleet") renderFleet(); if (m === "watch") { renderZones(); loadZones(); } if (toggle || m !== "world") L.halt?.(); };
-map.on("click", (e) => { if (e.originalEvent._h) return; if (["world", "watch", "fleet"].includes(S.mode) && !L.eyes) { const p = e.lngLat.wrap(); openPoint(p.lat, p.lng); } });
+map.on("click", (e) => { if (e.originalEvent._h) return; if (["world", "watch", "fleet", "brief", "trip", "dark"].includes(S.mode) && !L.eyes && !L.film) { const p = e.lngLat.wrap(); openPoint(p.lat, p.lng); } });
 document.addEventListener("keydown", (e) => { if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) || !L.eyes) return; if (e.key === "ArrowRight") showEye(L.eyes.i + 1); if (e.key === "ArrowLeft") showEye(L.eyes.i - 1); if (e.key === "Escape") closeEyes(); });
 $("#lightbox").onclick = () => $("#lightbox").classList.remove("on");
 document.body.classList.toggle("world", S.mode === "world"); document.body.classList.toggle("live", LIVE_MODES.includes(S.mode));

@@ -4,18 +4,19 @@ from __future__ import annotations
 
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import jobs, passes
 from ..gazetteer import distance_km, near
-from . import cue, feeds, movers, watch
+from . import cue, feeds, movers, watch, waters
 from .db import days_ago
 from .hub import hub
 
+MAX_CLIP = 400_000_000
 router = APIRouter(prefix="/api/live", tags=["live"])
 
 
@@ -254,6 +255,26 @@ def eyes(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180))
     return {"lat": lat, "lon": lon, "views": views, "errors": errors}
 
 
+@router.get("/overflight")
+def overflight(t: datetime, lat: float = Query(ge=-85, le=85), lon: float = Query(ge=-180, le=180), family: str = "sentinel-2") -> dict:
+    """The crossing that took a picture: the family's satellite nearest to the place around that time."""
+    t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    if abs((datetime.now(timezone.utc) - t).days) > 14:
+        raise HTTPException(404, "orbits are only known well enough for the last two weeks")
+    d = passes.ground_tracks(minutes=16, step_s=10, start=t - timedelta(minutes=8))
+    best = None
+    for s in d["satellites"]:
+        if s["family"] == family:
+            km, i = min((distance_km(lat, lon, la, lo), i) for i, (lo, la) in enumerate(s["path"]))
+            if best is None or km < best[0]:
+                best = (km, i, s)
+    if best is None or best[0] > best[2]["swath_km"] / 2 + best[2]["offset_km"] + 60:
+        raise HTTPException(404, "no crossing of that satellite near this place then")
+    _, i, s = best
+    a = max(i - 24, 0)
+    return {"time": d["start"] + i * d["step_s"], "satellite": {**s, "path": s["path"][a : i + 25]}}
+
+
 @router.get("/satellites")
 def satellites() -> dict:
     """Free imaging satellites: ground tracks for the next hour and a half."""
@@ -294,6 +315,118 @@ def drop_zone(zid: str) -> dict:
     if not watch.remove(hub(), zid):
         raise HTTPException(404, "no such zone")
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ tripwire, dark ships, blast radar, night shift
+
+
+@router.get("/tripwire")
+def tripwire_now() -> dict:
+    """Chance of 25 / 100 / 400 deaths in two weeks per hotspot, what is off normal, and the model's score sheet."""
+    from . import tripwire
+
+    return _fresh("tripwire", 600, tripwire.assess)
+
+
+_memo: dict[str, tuple[float, dict]] = {}
+
+
+def _fresh(key: str, ttl: float, fn) -> dict:
+    t = time.time()
+    if key not in _memo or t - _memo[key][0] > ttl:
+        _memo[key] = (t, fn())
+    return _memo[key][1]
+
+
+@router.get("/waters")
+def watched_waters() -> list[dict]:
+    db = hub().db
+    done = db.get("dark") or {}
+    return [
+        {"key": w.key, "name": w.name, "lat": w.lat, "lon": w.lon, "radius_km": w.radius_km, "why": w.why, "keyless": w.keyless, "last": done.get(w.key)}
+        for w in waters.WATERS.values()
+    ]
+
+
+@router.post("/waters/{key}")
+def hunt_dark(key: str, passes: int = Query(1, ge=1, le=4)) -> dict:
+    if key not in waters.WATERS:
+        raise HTTPException(404, "unknown water; see /api/live/waters")
+    return {"job": jobs.submit("dark", waters.hunt_water, hub().db, key, passes)}
+
+
+class BlastBody(BaseModel):
+    lat: float = Field(ge=-80, le=80)
+    lon: float = Field(ge=-180, le=180)
+    date: datetime
+    radius_km: float = Field(2.0, ge=0.5, le=4)
+
+
+@router.post("/blast")
+def blast_radar(body: BlastBody) -> dict:
+    """Which buildings changed for good after a date, by radar."""
+    when = body.date if body.date.tzinfo else body.date.replace(tzinfo=timezone.utc)
+    if when > datetime.now(timezone.utc):
+        raise HTTPException(400, "that date hasn't happened yet")
+
+    def run() -> dict:
+        from ..blast import detect_damage
+        from ..geo import AOI
+
+        b = detect_damage(AOI.from_point(body.lat, body.lon, body.radius_km), when)
+        return {**b.to_dict(), "id": cue.save_blast(b)}
+
+    return {"job": jobs.submit("blast", run)}
+
+
+@router.post("/clip")
+async def clip_check(
+    request: Request, name: str = Query(max_length=200), lat: float | None = Query(None, ge=-85, le=85), lon: float | None = Query(None, ge=-180, le=180),
+    when: datetime | None = None, exact: bool = True, shadow: float | None = Query(None, gt=0, le=60),
+) -> dict:  # fmt: skip
+    """Check a photo or video (the raw request body) against its claimed place and time."""
+    import tempfile
+    from pathlib import Path
+
+    from .. import clip
+
+    ext = Path(name).suffix.lower()
+    if ext not in clip.VIDEO | {".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff"}:
+        raise HTTPException(400, "not a photo or video I can read")
+    size = 0
+    with tempfile.NamedTemporaryFile(prefix="oracle-clip-", suffix=ext, delete=False) as f:
+        path = Path(f.name)
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_CLIP:
+                break
+            f.write(chunk)
+    if not size or size > MAX_CLIP:
+        path.unlink(missing_ok=True)
+        raise HTTPException(413 if size else 400, "too big: 400 MB at most" if size else "empty file")
+    t = when if when is None or when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+    def run() -> dict:
+        try:
+            return clip.check(path, lat, lon, t, exact, shadow).to_dict() | {"thumb": clip.thumb(path)}
+        finally:
+            path.unlink(missing_ok=True)  # the footage itself is never kept
+
+    return {"job": jobs.submit("clip", run)}
+
+
+@router.get("/night")
+def nights() -> dict:
+    h = hub()
+    return {"nights": h.db.get("nights") or [], "working": h.shift, "hour": 5}
+
+
+@router.post("/night")
+def night_now() -> dict:
+    h = hub()
+    if h.shift:
+        raise HTTPException(409, "the night analyst is already working")
+    return {"job": jobs.submit("night", h.run_shift)}
 
 
 # ------------------------------------------------------------------ harbours

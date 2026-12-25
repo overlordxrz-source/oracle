@@ -162,21 +162,33 @@ def _verdict(v) -> tuple[str, str]:
 
 def save_images(v) -> str:
     """Before, after and the changed pixels, on disk, so a dossier keeps its pictures."""
+    return _save(f"{v.after.id}|{v.grid.bounds}|{v.before[0].id}", v.before_rgb, v.after_rgb, v.mask)
+
+
+def save_blast(b) -> str:
+    """The blast radar's pictures: averaged radar before and after, damage outlined."""
+    from ..blast import picture
+
+    before, after = picture(b)
+    return _save(f"blast|{b.grid.bounds}|{b.event}|{b.after[-1]}", before, after, b.mask)
+
+
+def _save(key: str, before, after, mask) -> str:
     import hashlib
 
     import numpy as np
     from PIL import Image
     from scipy import ndimage
 
-    rid = hashlib.sha1(f"{v.after.id}|{v.grid.bounds}|{v.before[0].id}".encode()).hexdigest()[:16]
+    rid = hashlib.sha1(key.encode()).hexdigest()[:16]
     d = CACHE_DIR / "looks"
     d.mkdir(parents=True, exist_ok=True)
-    size = (v.grid.width, v.grid.height)
-    up = max(1, 1000 // max(size))
-    for which, rgb in (("before", v.before_rgb), ("after", v.after_rgb)):
+    h, w = mask.shape
+    up = max(1, 1000 // max(w, h))
+    for which, rgb in (("before", before), ("after", after)):
         im = Image.fromarray(np.asarray(rgb)[..., :3].astype(np.uint8))
-        im.resize((size[0] * up, size[1] * up), Image.Resampling.BICUBIC).save(d / f"{rid}_{which}.jpg", quality=88)
-    m = np.kron(v.mask, np.ones((up, up), bool))
+        im.resize((w * up, h * up), Image.Resampling.BICUBIC).save(d / f"{rid}_{which}.jpg", quality=88)
+    m = np.kron(mask, np.ones((up, up), bool))
     edge = m & ~ndimage.binary_erosion(m, iterations=2)
     o = np.zeros((*m.shape, 4), np.uint8)
     o[m] = (255, 82, 82, 60)

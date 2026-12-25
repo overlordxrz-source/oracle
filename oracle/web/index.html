@@ -66,12 +66,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tg:hover { color: var(--text); } .tg.on { color: var(--hi); background: rgba(255,255,255,.07); }
 
 /* ---------------------------------------------------------------- dock + sheet */
-#dock { position: fixed; left: 16px; top: 66px; z-index: 10; display: flex; flex-direction: column; gap: 2px; padding: 5px; }
+#dock { position: fixed; left: 16px; width: 124px; top: 66px; z-index: 10; display: flex; flex-direction: column; gap: 2px; padding: 5px; }
 #dock button { border: 0; background: none; color: var(--muted); font: 500 10px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; padding: 10px 10px; border-radius: 7px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 9px; }
 #dock button i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .0; }
 #dock button:hover { color: var(--text); }
 #dock button.on { color: var(--hi); background: rgba(255,255,255,.06); } #dock button.on i { opacity: 1; }
-#sheet { position: fixed; left: 122px; top: 66px; bottom: 16px; width: 392px; z-index: 9; display: flex; flex-direction: column; overflow: hidden; transition: transform .2s ease, opacity .2s; }
+#sheet { position: fixed; left: 148px; top: 66px; bottom: 16px; width: 392px; z-index: 9; display: flex; flex-direction: column; overflow: hidden; transition: transform .2s ease, opacity .2s; }
 #sheet.hide { transform: translateX(-12px); opacity: 0; pointer-events: none; }
 .mode { display: none; flex-direction: column; min-height: 0; height: 100%; } .mode.on { display: flex; }
 .hd { padding: 16px 18px 12px; border-bottom: 1px solid var(--line); }
@@ -222,7 +222,7 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   #brand .stats, #layers { display: none; }
   #brand { padding: 0 12px; }
   #cmd { left: auto; right: 16px; transform: none; width: calc(100vw - 132px); }
-  #dock { top: auto; bottom: 16px; left: 16px; right: 16px; flex-direction: row; overflow-x: auto; }
+  #dock { top: auto; bottom: 16px; left: 16px; right: 16px; width: auto; flex-direction: row; overflow-x: auto; }
   #dock button { flex: none; }
   #sheet { left: 16px; right: 16px; width: auto; top: auto; bottom: 70px; height: 52vh; }
   #insp { top: auto; height: 70vh; bottom: 16px; }
@@ -255,6 +255,7 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   <button class="tg on" data-layer="tracks">Tracks</button>
   <button class="tg on" data-layer="sites">Sites</button>
   <button class="tg" data-layer="labels">Labels</button>
+  <button class="tg" id="t3d" title="Real terrain in 3D (hold right mouse to tilt)">3D</button>
 </div>
 
 <nav id="dock" class="glass" aria-label="Views">
@@ -262,6 +263,12 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   <button data-mode="ask"><i></i>Ask</button>
   <button data-mode="fleet"><i></i>Fleet</button>
   <button data-mode="watch"><i></i>Watch</button>
+  <div class="sepr"></div>
+  <button data-mode="brief"><i></i>Brief</button>
+  <button data-mode="trip"><i></i>Tripwire</button>
+  <button data-mode="dark"><i></i>Dark ships</button>
+  <button data-mode="blast"><i></i>Damage</button>
+  <button data-mode="clip"><i></i>Clip check</button>
   <div class="sepr"></div>
   <button data-mode="imagery"><i></i>Imagery</button>
   <button data-mode="change"><i></i>Change</button>
@@ -284,6 +291,49 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
     <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Fleet</h2><p>Where the US Navy's big ships are reported, and what satellites see in port.</p></div>
     <div class="sec"><label class="l cap" for="harbor">Harbour census from Sentinel-2</label><div class="row"><select id="harbor" class="in"></select><select id="hmonths" class="in" style="flex:0 0 92px" aria-label="Months back"><option value="3">3 mo</option><option value="6" selected>6 mo</option><option value="14">14 mo</option></select><button class="btn pri" id="berthgo" style="flex:0 0 auto">Count hulls</button></div></div>
     <div class="scroll" id="fleetlist"></div>
+  </section>
+
+  <!-- NIGHT ANALYST -->
+  <section class="mode" data-mode="brief">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Morning brief</h2><p>While you sleep, Oracle takes the open questions and weighs the explanations against each other.</p></div>
+    <div class="sec"><div class="row"><button class="btn" id="nightgo">Work now</button><button class="btn pri" id="nightplay" disabled>Play the brief</button></div><div class="status" id="nstatus"></div></div>
+    <div class="scroll" id="nightlist"></div>
+  </section>
+
+  <!-- TRIPWIRE -->
+  <section class="mode" data-mode="trip">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Tripwire</h2><p id="tripsub">How deadly the next two weeks will be in 29 hotspots.</p></div>
+    <div class="scroll" id="triplist"></div>
+  </section>
+
+  <!-- DARK SHIPS -->
+  <section class="mode" data-mode="dark">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Dark ships</h2><p>Ships radar sees from orbit that aren't broadcasting who they are.</p></div>
+    <div class="sec"><div class="seg" id="dkpass"><button data-v="1" class="on">Newest pass</button><button data-v="3">Follow over 3 passes</button></div><div class="status" id="dkstatus"></div></div>
+    <div class="scroll" id="darklist"></div>
+  </section>
+
+  <!-- BLAST RADAR -->
+  <section class="mode" data-mode="blast">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Damage</h2><p>Which buildings changed for good after a date. Radar, so night and cloud don't matter. Anywhere since 2016.</p></div>
+    <div class="sec">
+      <div class="row"><div><label class="l cap" for="bwhere">Place</label><input id="bwhere" class="in" placeholder="click the map, or lat,lon"></div><div style="flex:0 0 128px"><label class="l cap" for="bdate">Day it happened</label><input id="bdate" class="in" type="date" min="2016-06-01"></div></div>
+      <button class="btn pri full" id="bgo">Look for damage</button><div class="status" id="bstatus"></div>
+    </div>
+    <div class="scroll" id="blastlist"></div>
+  </section>
+
+  <!-- CLIP CHECK -->
+  <section class="mode" data-mode="clip">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Clip check</h2><p>Could this photo or video be from where and when they say? For events, never for finding people.</p></div>
+    <div class="sec">
+      <label class="drop" id="cdrop"><input type="file" id="cfile" accept="image/*,video/*"><span id="cname">Drop a clip here, or choose one</span></label>
+      <div class="row"><div><label class="l cap" for="cwhere">Claimed place</label><input id="cwhere" class="in" placeholder="click the map, or lat,lon"></div><div><label class="l cap" for="cwhen">Claimed time, UTC</label><input id="cwhen" class="in" type="datetime-local"></div></div>
+      <label class="tick"><input type="checkbox" id="cday"> only the day is claimed, not the hour</label>
+      <details class="more"><summary>Shadow test</summary><p class="note">Pick something upright on flat ground. How many times its height is its shadow?</p><input id="cshadow" class="in" type="number" min="0.05" max="60" step="0.05" placeholder="e.g. 1.4"></details>
+      <button class="btn pri full" id="cgo" disabled>Check it</button><div class="status" id="clstatus"></div>
+    </div>
+    <div class="scroll" id="cliplist"></div>
   </section>
 
   <!-- WATCH -->
@@ -447,7 +497,7 @@ const kcol = (k) => css("--k-" + k) || "#fff";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function api(path, opts = {}) {
-  const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json" }, ...opts, body: JSON.stringify(opts.body) } : opts);
+  const r = await fetch(path, opts.body ? { method: "POST", headers: { "Content-Type": "application/json" }, ...opts, body: JSON.stringify(opts.body) } : opts.raw ? { method: "POST", body: opts.raw } : opts);
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
   return (r.headers.get("content-type") || "").includes("json") ? r.json() : r;
 }
@@ -1342,6 +1392,11 @@ async function inspectTrack(tid, fly = false) {
 renderLegend();
 loadStats();
 </script>
+<div id="film" aria-live="polite"><div class="words"><div class="cap" id="fcap"></div><div id="fline"></div><div id="fsub"></div></div>
+  <div class="fctl"><button class="btn sm" id="fagain">Replay</button><button class="btn sm" id="frec">Save as video</button><button class="btn sm" id="filmx">Close</button></div>
+  <div id="fcredit">Esri, Vantor, Earthstar · Copernicus Sentinel · terrain Mapzen/AWS</div><div id="fbar"><i></i></div></div>
 <script src="/static/live.js"></script>
+<script src="/static/war.js"></script>
+<script src="/static/intel.js"></script>
 </body>
 </html>

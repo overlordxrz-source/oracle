@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oracle-osint"
-version = "0.5.0"
+version = "0.6.0"
 description = "Free satellite OSINT: imagery search, foundation-model search, detection, change, tracking, super-resolution, aircraft in flight, and an evidence-citing investigation agent"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,9 +30,10 @@ ai = [                               # YOLO detection + Sentinel-2 super-resolut
   "sen2sr>=0.8",                     #   ESA OpenSR SEN2SR (CC0 weights from Hugging Face)
   "safetensors>=0.4",
 ]
+clip = ["opencv-python-headless>=4.8"] # clip checker: video frames and the sky model (MIT)
 embed = ["pyarrow>=14"]              # AlphaEarth embeddings index (Google DeepMind, CC BY 4.0)
 llm = ["anthropic>=1.0"]             # Claude agent and briefs
-all = ["ultralytics>=8.3", "sen2sr>=0.8", "safetensors>=0.4", "pyarrow>=14", "anthropic>=1.0"]
+all = ["ultralytics>=8.3", "opencv-python-headless>=4.8", "sen2sr>=0.8", "safetensors>=0.4", "pyarrow>=14", "anthropic>=1.0"]
 dev = ["pytest>=8", "ruff>=0.5", "anthropic>=1.0", "pyarrow>=14"]
 
 [project.scripts]
@@ -42,7 +43,7 @@ oracle = "oracle.cli:main"
 include = ["oracle*"]
 
 [tool.setuptools.package-data]
-oracle = ["web/*"]
+oracle = ["web/*", "data/*"]
 
 [tool.ruff]
 line-length = 130
@@ -56,6 +57,10 @@ ignore = ["E731"]
 "oracle/gazetteer.py" = ["E501"]     # data tables
 "oracle/live/*.py" = ["E501"]
 "oracle/agent.py" = ["E501"]
+"oracle/clip.py" = ["E501"]
+"oracle/skyline.py" = ["E501"]
+"oracle/darkfleet.py" = ["E501"]
+"oracle/blast.py" = ["E501"]
 "scripts/*.py" = ["E501"]
 "tests/test_round5.py" = ["E501"]        # word lists and URLs
 

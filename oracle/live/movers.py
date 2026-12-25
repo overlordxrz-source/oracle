@@ -269,16 +269,17 @@ def digitraffic() -> list[dict]:
                 v.get("shipType"),
                 v.get("destination"),
                 p.get("navStat"),
+                (v.get("referencePointA") or 0) + (v.get("referencePointB") or 0),
             )
         )
     return out
 
 
-def ship_row(mmsi, lat, lon, sog, cog, t, name="", code=0, dest="", nav=None) -> dict:
+def ship_row(mmsi, lat, lon, sog, cog, t, name="", code=0, dest="", nav=None, length=None) -> dict:
     return {
         "id": str(mmsi), "name": (name or "").strip(), "kind": ship_type(code), "lat": lat, "lon": lon,
         "kt": sog if sog is not None and sog < 102 else None, "track": cog if cog is not None and cog < 360 else None,
-        "dest": re.sub(r"\s+", " ", (dest or "").strip()), "anchored": nav in (1, 5), "t": t,
+        "dest": re.sub(r"\s+", " ", (dest or "").strip()), "anchored": nav in (1, 5), "t": t, "length_m": length or None,
     }  # fmt: skip
 
 
@@ -310,10 +311,11 @@ def aisstream(key: str, sink, stop: threading.Event, boxes: list | None = None) 
                     mmsi = meta.get("MMSI")
                     if "ShipStaticData" in body:
                         s = body["ShipStaticData"]
-                        names[mmsi] = (s.get("Type"), s.get("Destination"))
+                        d = s.get("Dimension") or {}
+                        names[mmsi] = (s.get("Type"), s.get("Destination"), (d.get("A") or 0) + (d.get("B") or 0))
                     elif "PositionReport" in body:
                         p = body["PositionReport"]
-                        code, dest = names.get(mmsi, (0, ""))
+                        code, dest, length = names.get(mmsi, (0, "", None))
                         batch.append(
                             ship_row(
                                 mmsi,
@@ -326,6 +328,7 @@ def aisstream(key: str, sink, stop: threading.Event, boxes: list | None = None) 
                                 code,
                                 dest,
                                 p.get("NavigationalStatus"),
+                                length,
                             )
                         )
                     if batch and time.time() - last > 2:

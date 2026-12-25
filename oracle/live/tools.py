@@ -62,6 +62,24 @@ LIVE_TOOLS: list[dict] = [
         "vehicles and tanks on it. 5-60 s.",
         "input_schema": _schema({"where": _S}, ["where"]),
     },
+    {
+        "name": "tripwire",
+        "description": "Forecast for 29 conflict hotspots: calibrated chance that 25/100/400+ people are killed in the next 14 days, and which senses "
+        "(news, GPS jamming, outages, shipping) are off that place's normal. Leave where empty for the ranking.",
+        "input_schema": _schema({"where": _S}, []),
+    },
+    {
+        "name": "dark_ships",
+        "description": "Ships radar saw that weren't broadcasting (AIS off), in watched straits: Gulf of Finland, Hormuz, Fujairah, Bab el-Mandeb, "
+        "Kerch, Novorossiysk, Laconian Gulf, Malta, Johor, Taiwan Strait. Fresh hunt takes 30-90 s.",
+        "input_schema": _schema({"water": _S, "fresh": {"type": "boolean"}}, ["water"]),
+    },
+    {
+        "name": "blast_radar",
+        "description": "Did buildings in a 2 km circle change for good after a date? Radar, works at night and through cloud, any year since 2016. "
+        "Needs about two weeks of passes after the date. date = YYYY-MM-DD of the strike, quake or explosion. 20-60 s.",
+        "input_schema": _schema({"where": _S, "date": _S, "radius_km": _N}, ["where", "date"]),
+    },
 ]
 
 
@@ -390,3 +408,60 @@ class LiveTools:
             "esri_view": {k: wb.get(k) for k in ("captured", "resolution", "sensor")},
             "scenes": [{k: s[k] for k in ("source", "gsd", "date")} for s in d["shots"][:6]],
         }
+
+    def t_tripwire(self, where: str | None = None) -> dict:
+        from . import tripwire
+
+        a = tripwire.assess()
+        rows = a["hotspots"]
+        if where:
+            w = where.lower()
+            hit = [r for r in rows if w in r["name"].lower() or r["name"].lower() in w or r["key"] in w]
+            if not hit:
+                la, lo, _, _ = self._spot(where)
+                hit = [r for r in rows if r["bbox"][0] <= lo <= r["bbox"][2] and r["bbox"][1] <= la <= r["bbox"][3]]
+            if not hit:
+                raise KeyError(f"{where} isn't one of the hotspots: " + ", ".join(r["name"] for r in rows))
+            rows = hit[:3]
+        out = []
+        for r in rows[:8]:
+            e = self.add("forecast", "tripwire", tripwire.sentence(r), time=a["until"], lat=r["lat"], lon=r["lon"], data={k: r[k] for k in ("p25", "p100", "p400")})
+            out.append({"evidence": e, "text": tripwire.sentence(r)})
+        t = a["report"]["toll"]["100"]
+        k = a["report"]["alarm"]
+        return {
+            "hotspots": out, "data_until": a["until"], "deaths_known_until": a["deaths_until"],
+            "record": f"Replayed {a['report']['tested'][0]} to {a['report']['tested'][1]}: AUC {t['auc']}, Brier {t['brier']} against {t['brier_base_rate']} for always saying the average. "
+            f"'Off its normal' alone is a weak alarm: right before {k['share']:.0%} of sudden escalations, against {k['luck']:.0%} by luck.",
+        }  # fmt: skip
+
+    def t_dark_ships(self, water: str, fresh: bool = False) -> dict:
+        from .hub import hub
+        from .waters import WATERS, hunt_water
+
+        w = water.lower()
+        key = next((k for k, x in WATERS.items() if w == k or w in x.name.lower() or x.name.lower() in w), None)
+        key = key or next((k for k, x in WATERS.items() if set(words(water)) & set(words(x.name + " " + x.why))), None)
+        if key is None:
+            raise KeyError("not a watched water; choose one of: " + ", ".join(x.name for x in WATERS.values()))
+        db = hub().db
+        d = (db.get("dark") or {}).get(key)
+        if fresh or d is None:
+            d = hunt_water(db, key)
+        out = []
+        for h in d["hunts"]:
+            big = sorted((x for x in h["hulls"] if x["status"] == "dark"), key=lambda x: -x["length_m"])[:6]
+            e = self.add("observation", "dark_ships", f"{d['name']}: {h['text']}", time=h["time"], lat=d["lat"], lon=d["lon"], data=h["counts"])
+            out.append({"evidence": e, "text": h["text"], "dark": [{k: round(x[k], 3) for k in ("lat", "lon", "length_m")} for x in big]})
+        return {"water": d["name"], "why_watched": d["why"], "hunts": out, "followed": d["followed"][:5]}
+
+    def t_blast_radar(self, where: str, date: str, radius_km: float | None = None) -> dict:
+        from ..blast import detect_damage
+        from ..geo import AOI, parse_dt
+        from .cue import save_blast
+
+        lat, lon, label, _ = self._spot(where)
+        b = detect_damage(AOI.from_point(lat, lon, min(max(radius_km or 2.0, 0.5), 4), label), parse_dt(date))
+        e = self.add("observation", "blast_radar", f"{label}, after {date}: {b.sentence()}", time=b.after[-1], lat=lat, lon=lon,
+                     data={"damaged_ha": round(b.damaged_ha, 1), "share": round(b.share, 3), "seen": bool(b.seen)}, links={"after": f"/api/live/look/{save_blast(b)}/after"})  # fmt: skip
+        return {"evidence": e, "text": b.sentence(), "places": b.blobs[:6]}
