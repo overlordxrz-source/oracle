@@ -18,9 +18,9 @@ def test_dynamic_sources_return_recent_scenes(source):
     assert not res.errors and res.scenes
 
 
-def test_sentinel2_chip_renders():
+def test_sentinel2_chip_renders():  # a year back: Singapore's rainy season can go months without a clear pass
     aoi = parse_aoi("1.264,103.84", 1)
-    s = search(aoi, NOW - timedelta(days=90), NOW, sources=["sentinel-2"], max_cloud=30, limit=5).scenes[0]
+    s = search(aoi, NOW - timedelta(days=365), NOW, sources=["sentinel-2"], max_cloud=30, limit=5).scenes[0]
     c = chip(s, aoi, max_pixels=256)
     assert c.valid_fraction > 0.9
 
