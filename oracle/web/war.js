@@ -148,10 +148,10 @@ function pictures(id, bbox, { before, after, over, text, title }) {
 async function filmSituation(id, rec) {
   let d; try { d = await api("/api/live/situation/" + encodeURIComponent(id)); } catch (e) { return toast(esc(e.message), true); }
   const im = d.imagery, lat = im?.lat ?? d.lat, lon = im?.lon ?? d.lon, urls = [], shots = [orbitShot(lat, lon, d.label, d.title, `${esc(d.place)} · ${utc(d.first)}`)];
-  const reps = [...d.reports].sort((a, b) => a.time - b.time || String(a.time).localeCompare(b.time)), seen = new Set(), pick = reps.filter((r) => !seen.has(r.outlet) && seen.add(r.outlet)).slice(0, 3), z = d.radius_km > 200 ? 4.2 : d.radius_km > 40 ? 7 : 10.5;
-  pick.forEach((r, i) => shots.push({ ...(i ? { fly: 0 } : { cam: { center: [lon, lat], zoom: z, pitch: 60, bearing: -25 }, fly: 4200 }), hold: 3600, spin: 1.6, cap: `${r.outlet} · ${utc(r.time)}`, line: r.title, sub: i === 0 ? `First of ${d.reports.length} report${d.reports.length > 1 ? "s" : ""}` : "" }));
+  const reps = [...d.reports].sort((a, b) => a.time - b.time || String(a.time).localeCompare(b.time)), seen = new Set(), pick = reps.filter((r) => !seen.has(r.outlet) && !seen.has(r.title) && seen.add(r.outlet) && seen.add(r.title)).slice(0, 3), z = d.radius_km > 200 ? 4.2 : d.radius_km > 40 ? 7 : 10.5;
+  pick.forEach((r, i) => shots.push({ ...(i ? { fly: 0 } : { cam: { center: [lon, lat], zoom: z, pitch: 60, bearing: -25 }, fly: 4200 }), hold: 3600, spin: 1.6, cap: `${r.outlet} · ${utc(r.time)}`, line: r.title, sub: i === 0 ? d.reports.length > 1 ? `One of ${d.reports.length} reports` : "The only report" : "" }));
   if (im?.change_id && im.bbox) {
-    const p = im.time && im.family ? await passShot(lat, lon, im.family, im.time) : null; if (p) shots.push(p);
+    const p = im.time && im.source ? await passShot(lat, lon, im.source, im.time) : null; if (p) shots.push(p);
     const x = pictures(im.change_id, im.bbox, { before: im.before?.[0] || "", after: day(im.time), over: im.status !== "nothing", title: im.status === "confirmed" ? "Change confirmed from orbit" : "Change seen from orbit", text: esc(im.text) }); shots.push(...x.shots); urls.push(...x.urls);
   }
   shots.push({ cam: { center: [lon, lat], zoom: Math.max(z - 3, 3), pitch: 30, bearing: 0 }, hold: 5000, cap: "Where it stands", line: im?.status === "nothing" ? "The satellite sees nothing unusual" : `${pct(d.confidence)} sure it happened as reported`, sub: esc(d.why) });

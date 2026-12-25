@@ -15,7 +15,7 @@ map.on("load", () => {
   shows(S.mode);
 });
 const LAY = { trip: ["trip-fill", "trip-label"], dark: ["dark-path", "dark-pt", "dark-label"] };
-function shows(m) { for (const [k, ids] of Object.entries(LAY)) ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", m === k ? "visible" : "none")); for (const id of ["sit-label", "sit-halo", "sit-core"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", m === "trip" || m === "dark" ? "none" : "visible"); }
+function shows(m) { for (const [k, ids] of Object.entries(LAY)) ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, "visibility", m === k ? "visible" : "none")); for (const id of ["sit-label", "sit-halo", "sit-core"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", m === "trip" || m === "dark" ? "none" : "visible"); if (map.getLayer("mv-ship") && !L.film) map.setLayoutProperty("mv-ship", "visibility", m === "dark" || !L.on.ships ? "none" : "visible"); }
 const RUN = { brief: loadNights, trip: loadTrip, dark: loadWaters, blast: () => {}, clip: () => {} };
 const liveMode = setMode;
 setMode = function (m, toggle = false) { liveMode(m, toggle); shows(m); RUN[m]?.(); };

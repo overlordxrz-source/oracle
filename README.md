@@ -20,9 +20,19 @@ No accounts, no API keys, no paid data.
 4. **Finds the warships.** Last reported position of every US carrier and amphibious ship,
    and a berth-by-berth log of hull lengths in 23 naval harbours, measured from space.
 5. **Guards places you care about.** Draw a zone; anything new inside it raises an alert.
-6. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
+6. **Forecasts.** *Tripwire* gives the chance that 25, 100 or 400 people are killed in the
+   next two weeks in 29 hotspots, with its record printed next to it, misses included.
+7. **Hunts dark ships.** Radar sees every big hull; subtract the ones that broadcast who they
+   are, and what is left is silent.
+8. **Sees damage through night and cloud.** Pick a place and a date since 2016: radar shows
+   which buildings changed for good.
+9. **Checks war clips.** Could this video be from where and when they say?
+10. **Works while you sleep.** The night analyst weighs competing explanations for the open
+    questions and leaves a morning brief.
+11. **Plays any event as a film** over real 3D terrain, and saves it as a video.
+12. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
    It runs on Claude, on Groq's free tier, on a local Ollama model, or with no model at all.
-7. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
+13. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
    dates with a same-object probability, detects change, and spots aircraft in flight on
    10 m imagery.
 
@@ -30,7 +40,11 @@ No accounts, no API keys, no paid data.
 |---|---|
 | ![Situation dossier](docs/situation.jpg) | ![Time machine](docs/timemachine.jpg) |
 
-Imagery in the screenshots: Esri, Maxar/Vantor, Nearmap, Earthstar Geographics.
+| A film: the Beirut port explosion, found by radar | Tripwire, with its record |
+|---|---|
+| ![Film](docs/film.jpg) | ![Tripwire](docs/tripwire.jpg) |
+
+Imagery in the screenshots: Copernicus Sentinel, Esri, Maxar/Vantor, Nearmap, Earthstar Geographics.
 
 ```
 $ oracle ask "Are there large ships waiting off Fujairah?" --no-llm
@@ -96,7 +110,7 @@ Python 3.10+. Wheels bundle GDAL/PROJ, so you don't need any system packages.
 ```
 git clone https://github.com/overlordxrz-source/oracle && cd oracle
 python -m venv .venv && . .venv/bin/activate
-pip install -e ".[all]"     # or: -e .  (core) | ".[ai]" (YOLO, super-res) | ".[embed]" (AlphaEarth) | ".[llm]" (Claude)
+pip install -e ".[all]"     # or: -e .  (core) | ".[ai]" (YOLO, super-res) | ".[embed]" (AlphaEarth) | ".[llm]" (Claude) | ".[clip]" (video checks)
 oracle serve                # http://127.0.0.1:8000
 ```
 
@@ -150,6 +164,14 @@ slim dock on the left:
 - **Fleet.** Carriers and amphibious ships where they were last reported, and the harbour
   census.
 - **Watch.** Your zones and their alerts.
+- **Brief.** Last night's open questions, each explanation with its share, the evidence, and
+  what would settle it. *Play the brief* flies you through it.
+- **Tripwire.** The hotspots ranked, what is off normal there today, and the score sheet.
+- **Dark ships.** Hunt a watched strait, or follow silent hulls over three passes.
+- **Damage.** Radar before and after a date, on the map or as a film.
+- **Clip check.** Drop in a photo or video with its claimed place and time.
+- **3D** (top right) puts real terrain under everything. *Play as film* in any situation
+  tells it in shots: the globe, the reports, the satellite crossing, before, after, verdict.
 - **Basemaps.** *Sharpest* (Esri), *Yesterday* (NASA, 250 m, the whole planet daily) and
   *Lights* (night lights).
 - **Ask.** Live investigation: every tool call appears as it runs, with its inputs,
@@ -200,6 +222,13 @@ oracle world     [WHERE] [-r KM] [--kind conflict] [-n 20]   # what is happening
 oracle sharp     WHERE [--no-yolo]                # every sub-metre image of a point, YOLO on the best
 oracle fleet                                      # US carriers and amphibious ships, last reported
 oracle berths    [HARBOUR] [--months 6] [-o x.png] # every hull in a naval harbour, over time
+
+# forecasts, dark ships, damage, clips
+oracle tripwire  [--offline]                      # how deadly the next two weeks will be, 29 hotspots
+oracle dark      [WATER] [--passes 3]             # ships radar sees that don't broadcast
+oracle blast     WHERE DATE [-r 2]                # buildings that changed for good after a date
+oracle clip      FILE [--where W] [--when T] [--shadow 1.4]
+oracle night     [--last] [--plain]               # work through the open questions now
 
 # imagery
 oracle search    WHERE [-r KM] [--days N | --start D --end D | --date D] [-s a,b] [--max-cloud P] [--sort best|resolution|date|cloud]
@@ -285,6 +314,82 @@ is slightly flattering; the two-years-earlier row was run only once.
 It sees burn scars, big floods and large depot fires. It missed the Beirut port blast, the
 Derna flood and the Moss Landing battery fire: single buildings, short floods and anything
 under cloud are beyond free 10 m imagery. "Nothing seen" is **not** evidence that nothing happened.
+
+### Tripwire: a forecast that shows its record
+
+Ridge logistic regressions on deaths already known (UCDP, which lags by weeks) and on daily
+news counts per kind of event (GDELT). GPS jamming, internet outages and shipping were
+tested too and added nothing, so they are only shown, not used. Replayed day by day from
+July 2023 to November 2026 over 29 hotspots, never seeing the future:
+
+| in the next 14 days | happens | AUC | Brier score | always saying the average |
+|---|---|---|---|---|
+| 25 or more killed | 57% | 0.92 | 0.114 | 0.245 |
+| 100 or more | 30% | 0.89 | 0.123 | 0.210 |
+| 400 or more | 9% | 0.92 | 0.043 | 0.082 |
+
+When it said about 81% for "100 or more", it happened 83% of the time. **Most of that skill
+is knowing which wars go on.** Sudden escalations are another matter: the *off its normal*
+alarm had the place in its top three the day before 7 of 39 of them, against 4 by luck
+(p = 0.10). It missed 7 October 2023, the offensive that toppled Assad and the fall of
+El Fasher. Rebuild it with `python scripts/build_tripwire.py`.
+
+### Dark ships
+
+Sentinel-1 finds the hulls. Each broadcast is moved to where the radar would have drawn it (a
+moving ship appears beside its wake) and matched. What stays unmatched must also
+echo in the second polarisation, be absent from earlier passes on the same orbit, and lie
+where other ships *were* heard; otherwise it is called small, fixed or unknown, not dark.
+Against complete Danish AIS on two days, 18 radar images of six straits:
+
+- 208 of 210 ships of 50 m or more in open view were found and named (99%).
+- Had those ships been silent, 206 of 232 (89%) would have been called dark.
+- 8 hulls were called dark, in waters where nearly every ship broadcasts: about
+  0.4 per image, so treat one dark hull as a lead, not a finding.
+- No broadcast was wrongly called fake. The motion correction cut the typical gap between
+  hull and broadcast from 268 m to 76 m.
+
+A ship can only be called dark where Oracle was recording broadcasts when the radar passed.
+The Finnish waters need no key; Hormuz, the Red Sea and the others need a free
+aisstream.io key. Leave `oracle serve` running. Check it with
+`scripts/validate_darkfleet.py`.
+
+### Blast radar: damage from Sentinel-1
+
+A per-pixel test on each orbit track, after the
+[Pixel-Wise T-Test](https://arxiv.org/abs/2405.06323): a year of passes before the date, the
+two newest after it, on built-up ground only. The threshold comes from the same place: the
+test is repeated on four quiet dates with the same gap. Against the UN's building by
+building damage maps (0.5 is a coin flip, 1.0 perfect):
+
+| Gaza City | Jabalia | Khan Yunis | Deir al-Balah | Rafah | Chernihiv | Irpin | Hostomel |
+|---|---|---|---|---|---|---|---|
+| 0.75 | 0.76 | 0.72 | **0.59** | 0.75 | 0.82 | 0.84 | 0.78 |
+
+Settings were chosen on part of Gaza; Rafah and the Ukrainian towns were kept aside.
+Twelve quiet cities raised no alarm. It marks the worst blocks, not all: about a fifth of the
+badly damaged ones in the Ukrainian towns, 4-69% in Gaza. **"Nothing stands out" doesn't
+mean nothing was hit.** Building sites look like damage too.
+
+### Clip check
+
+Each test asks one narrow question and says *fits*, *contradicts* or *can't tell*: the
+file's own time and position, whether the footage was checked here before with another
+story, sunlight at the claimed hour, the weather on record, and the sun height a shadow
+implies. Oracle never calls a clip genuine; the best result is that nothing contradicts it.
+The footage is deleted after the check.
+
+The skyline test only draws the real hills over the picture for you to compare. As a
+judge it failed: on 16 street photos with known positions it recognised the true place once,
+and a wrong place once. So it has no vote.
+
+### Night analyst
+
+At 05:00 it takes up to six open questions: hotspots off their normal, reports one source
+carries, strikes old enough for radar to judge. Each explanation starts even, and every piece
+of evidence shifts the shares by a written-down factor (`oracle/live/night.py`). Those
+factors are judgement, not measured odds, so read the shares as a ranking. A language model
+only writes the summary, and none is needed.
 
 ### Detectors
 
@@ -567,6 +672,10 @@ exists** is flagged dark.
 - There will be false positives (surf lines, the odd cloud streak, platforms, wind
   farms) and misses (small, dark and wooden boats). Use the image chips.
 - Wayback releases are mosaics. Check the capture date at your exact point.
+- **Forecasts, damage, ships, clips:** UCDP GED (CC BY 4.0), IMF PortWatch, UNOSAT damage
+  maps and Danish Maritime Authority AIS (for validation), Open-Meteo weather (CC BY 4.0),
+  Mapzen terrain tiles on AWS, `JianyuanWang/skyseg` sky model (MIT), Panoramax street photos
+  (for validation).
 - **Live feeds:** GDELT, GeoNames (CC BY 4.0), adsb.lol (ODbL), Fintraffic Digitraffic
   (CC BY 4.0), NASA FIRMS and GIBS, USGS, GDACS, gpsjam.org, IODA, CelesTrak and USNI News.
 - **Licences:** AlphaEarth embeddings are CC BY 4.0 ("The AlphaEarth Foundations
@@ -599,7 +708,7 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 109 offline tests: live fusion, satellite verdict, free-LLM limits,
+pytest              # 128 offline tests: tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
                     # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked

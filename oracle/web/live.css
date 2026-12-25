@@ -111,7 +111,7 @@ body.film :is(#brand, #cmd, #layers, #dock, #sheet, #insp, #basesw, #replay, #le
 .ck .n { text-transform: capitalize; color: var(--hi); } .ck .v.fits { color: var(--ok); } .ck .v.contradicts { color: var(--f-human); }
 .pic { position: relative; margin: 10px 0; } .pic img { width: 100%; display: block; border-radius: 8px; } .pic svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .keys { display: flex; gap: 14px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; } .keys i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; }
-.verd { font-size: 17px; line-height: 1.35; font-weight: 600; color: var(--hi); margin: 0 0 12px; text-wrap: balance; }
+.card .verd { font-size: 17px; line-height: 1.35; font-weight: 600; color: var(--hi); margin: 0 0 12px; text-wrap: balance; }
 @media (max-height: 800px) and (min-width: 901px) { #dock button { padding-top: 6px; padding-bottom: 6px; } }
 @media (max-width: 900px) { #dock .sepr { width: 1px; height: auto; margin: 6px 4px; } }
 #film .cap { color: #c9c9ce; } #film .words { text-shadow: 0 1px 8px rgba(0,0,0,.8); }

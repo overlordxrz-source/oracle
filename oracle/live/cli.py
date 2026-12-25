@@ -149,8 +149,9 @@ def cmd_dark(a: argparse.Namespace) -> None:
 
 def cmd_blast(a: argparse.Namespace) -> None:
     from ..blast import detect_damage
-    from ..geo import AOI, parse_dt
+    from ..geo import AOI
     from ..imagery import NoData
+    from ..models import parse_dt
     from .cue import image_path, save_blast
 
     lat, lon, label = _place(a.where)
@@ -166,7 +167,7 @@ def cmd_blast(a: argparse.Namespace) -> None:
 
 def cmd_clip(a: argparse.Namespace) -> None:
     from ..clip import check
-    from ..geo import parse_dt
+    from ..models import parse_dt
 
     if not Path(a.file).is_file():
         sys.exit(f"no such file: {a.file}")

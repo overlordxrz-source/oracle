@@ -38,7 +38,7 @@ from . import text as T
 from .model import Signal, now, sid
 
 UTC = timezone.utc
-HEADERS = {"User-Agent": USER_AGENT.replace("Oracle/0.1", "Oracle/0.5"), "Accept-Encoding": "gzip, deflate"}
+HEADERS = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"}
 
 
 def _get(url: str, timeout: float = 25, **kw) -> httpx.Response:
