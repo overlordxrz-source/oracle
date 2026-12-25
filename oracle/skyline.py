@@ -287,6 +287,8 @@ def check_ridge(r: Ridge, lat: float, lon: float, n_controls: int = 0) -> Verdic
 
     with ThreadPoolExecutor(4) as pool:
         (fit, hz), *rest = pool.map(lambda p: best(*p), [(lat, lon), *controls(lat, lon, n_controls)])
+    if fit.r2 <= 0:
+        return Verdict("unclear", "The line between sky and land in this picture is nothing like the hills there. Buildings, trees or captions can cause that.", ridge=r)
     others = [f.r2 for f, _ in rest]
     beats = float(np.mean([fit.r2 > o for o in others])) if others else None
     text = f"The real terrain is drawn over the picture in its best position (looking {compass(fit.azimuth)}). Compare the two lines yourself: hills in many places can be made to fit, so this doesn't count towards the verdict."

@@ -296,3 +296,20 @@ def test_clip_command_runs(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(clip, "check", lambda *a, **k: clip.Report([clip.Check("light", "fits", "sun up", {})], None, None, None))
     cli.cmd_clip(argparse.Namespace(file=str(tmp_path / "a.jpg"), where=None, when="2024-06-20T12:00Z", shadow=None))
     assert "sun up" in capsys.readouterr().out
+
+
+def test_a_hopeless_skyline_and_a_broken_test_leave_the_rest_standing(monkeypatch, tmp_path):
+    monkeypatch.setattr(skyline, "horizon", lambda *a, **k: np.zeros(1800))
+    monkeypatch.setattr(skyline, "match", lambda *a, **k: skyline.Fit(9e9, -1.0, 0.0, 0.0))
+    r = skyline.Ridge(np.linspace(-0.1, 0.1, 400), np.ones(400, bool), (400, 300))
+    v = skyline.check_ridge(r, 45.0, 6.0)
+    assert v.status == "unclear" and v.fit is None
+
+    monkeypatch.setattr(clip, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(skyline, "sky", lambda im: np.zeros((im.height, im.width), bool))
+    monkeypatch.setattr(clip, "check_weather", lambda *a: 1 / 0)
+    monkeypatch.setattr(clip, "check_skyline", lambda *a: clip.Check("skyline", "unclear", "x"))
+    Image.new("RGB", (64, 48), (90, 120, 200)).save(tmp_path / "a.jpg")
+    rep = clip.check(tmp_path / "a.jpg", 51.5, 0.0, datetime(2024, 6, 20, 12, tzinfo=timezone.utc))
+    assert [c.name for c in rep.checks] == ["file", "reuse", "light", "weather", "skyline"]
+    assert rep.checks[3].status == "unclear"

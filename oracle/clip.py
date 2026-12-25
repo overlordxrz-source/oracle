@@ -323,8 +323,9 @@ def weather(lat: float, lon: float, when: datetime) -> dict | None:
     r = httpx.get(url, timeout=30, headers={"User-Agent": USER_AGENT}, params={
         "latitude": round(lat, 3), "longitude": round(lon, 3), "start_date": when.strftime("%Y-%m-%d"), "end_date": when.strftime("%Y-%m-%d"),
         "hourly": keys, "timezone": "UTC"})  # fmt: skip
-    if r.status_code != 200:
+    if r.status_code == 400:  # outside the years on record
         return None
+    r.raise_for_status()
     h = r.json().get("hourly") or {}
     if not h.get("time") or h["temperature_2m"][when.hour] is None:
         return None
@@ -422,16 +423,17 @@ def check(path: str | Path, lat: float | None = None, lon: float | None = None, 
         jobs = []
         if lat is not None and when is not None:
             lt = light(fs, skies)
-            jobs += [pool.submit(check_light, lt, lat, lon, when, exact), pool.submit(check_weather, lt, lat, lon, when, exact)]
+            jobs += [("light", pool.submit(check_light, lt, lat, lon, when, exact)), ("weather", pool.submit(check_weather, lt, lat, lon, when, exact))]
             if shadow:
-                jobs.append(pool.submit(check_shadow, shadow, lat, lon, when, exact))
+                jobs.append(("shadow", pool.submit(check_shadow, shadow, lat, lon, when, exact)))
         if lat is not None and skies is not None and terrain:
-            jobs.append(pool.submit(check_skyline, fs, skies, lat, lon))
-        for j in jobs:
+            jobs.append(("skyline", pool.submit(check_skyline, fs, skies, lat, lon)))
+        for name, j in jobs:
             try:
                 out.append(j.result())
-            except (httpx.HTTPError, OSError) as exc:
-                log(f"  clip check failed: {type(exc).__name__}: {exc}")
+            except Exception as exc:  # noqa: BLE001 - one broken test must not cost the others
+                log(f"  clip check, {name}: {type(exc).__name__}: {exc}")
+                out.append(Check(name, "unclear", "The service this test needs is busy or unreachable; try again later." if isinstance(exc, httpx.HTTPError) else "This test couldn't run."))
     return Report(out, lat, lon, when, len(fs))
 
 
