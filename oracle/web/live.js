@@ -298,6 +298,8 @@ function armActions(el) {
 function dossier(title, html) { openInspector(title, html); $("#insp").classList.add("wide"); document.body.classList.add("dossier"); armSwipes($("#ibody")); armActions($("#ibody")); $("#ibody").scrollTop = 0; }
 const oldClose = closeInspector; closeInspector = function () { oldClose(); L.sel = null; document.body.classList.remove("dossier"); $("#insp").classList.remove("wide"); drawSituations(); }; $("#iclose").onclick = () => closeInspector();
 
+const DOUBT = { stands: "stands", shaky: "shaky", falls: "falls apart" };
+const doubtCard = (q) => !q ? "" : `<div class="card"><div class="cap">The Skeptic<span class="sp"></span><span class="verdict ${q.verdict}">${DOUBT[q.verdict]}</span></div>${q.objections.length ? q.objections.map((o) => `<p>${esc(o.text)}</p>`).join("") : "<p>Oracle tried to break this and found no hole.</p>"}<p style="color:var(--text-3)">What would settle it: ${esc(q.disproof[0].toLowerCase() + q.disproof.slice(1))}</p></div>`;
 async function openSituation(id, fly = false) {
   L.halt?.(); L.sel = id; drawSituations(); $$(".sit").forEach((x) => x.classList.toggle("sel", x.dataset.id === id));
   let d; try { d = await api("/api/live/situation/" + encodeURIComponent(id)); } catch (e) { return toast(esc(e.message), true); }
@@ -311,7 +313,7 @@ async function openSituation(id, fly = false) {
     <div class="three">${metre("Severity", d.severity)}${metre("Confidence", d.confidence)}${metre("Unusual", d.surprise)}</div>
     <p style="margin:0 0 12px;color:var(--text-2)">${esc(d.why)}</p>
     ${actions(+(im?.lat ?? d.lat).toFixed(4), +(im?.lon ?? d.lon).toFixed(4), `<button class="btn sm pri" id="asksit">Ask Oracle</button><button class="btn sm" id="filmsit">Play as film</button>${d.watchable ? `<button class="btn sm" id="looknow">Look now</button>` : ""}`)}
-    ${sat}${sharpCard(im?.sharp)}
+    ${doubtCard(d.doubt)}${sat}${sharpCard(im?.sharp)}
     ${d.sensors?.length ? `<h4 class="cap">Sensors that agree</h4>${d.sensors.map((x) => `<div class="row2" style="cursor:default">${esc(typeof x === "string" ? x : x.text || x.title || JSON.stringify(x))}</div>`).join("")}` : ""}
     ${d.reports.length ? `<h4 class="cap">Reports (${d.reports.length})</h4>${d.reports.slice(0, 25).map((r) => `<a class="rep" ${/^https?:/.test(r.url || "") ? `href="${esc(r.url)}"` : ""} target="_blank" rel="noopener noreferrer">${esc(r.title)}<small>${esc(r.outlet)} · ${ago(r.time)}</small></a>`).join("")}` : ""}
     ${d.aircraft?.length ? `<h4 class="cap">Military aircraft within 350 km</h4>${d.aircraft.map((a) => `<div class="row2" data-tr="${esc(a.id)}"><span><b>${esc(a.call || a.type || a.id)}</b> ${esc(airText(a))}</span></div>`).join("")}` : ""}
@@ -494,7 +496,7 @@ $("#tour").onclick = () => {
 };
 
 // ------------------------------------------------------------------ hooks into the shell
-const LIVE_MODES = ["world", "fleet", "watch", "ask", "brief", "trip", "dark", "blast", "clip", "boom", "econ", "odds", "rewind"];
+const LIVE_MODES = ["world", "fleet", "watch", "ask", "brief", "trip", "dark", "blast", "clip", "boom", "econ", "odds", "rewind", "space", "radar", "rules"];
 const oldMode = setMode;
 setMode = function (m, toggle = false) { oldMode(m, toggle); document.body.classList.toggle("world", m === "world"); document.body.classList.toggle("live", LIVE_MODES.includes(m)); if (m === "world") renderWorld(); if (m === "fleet") renderFleet(); if (m === "watch") { renderZones(); loadZones(); } if (toggle || m !== "world") L.halt?.(); };
 map.on("click", (e) => { if (e.originalEvent._h) return; if (["world", "watch", "fleet", "brief", "trip", "dark"].includes(S.mode) && !L.eyes && !L.film) { const p = e.lngLat.wrap(); openPoint(p.lat, p.lng); } });

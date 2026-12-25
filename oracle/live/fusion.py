@@ -65,6 +65,7 @@ class Situation:
     toll: int | None = None
     members: list[str] = field(default_factory=list)
     imagery: dict | None = None  # filled in by cueing
+    doubt: dict | None = None  # filled in by the Skeptic
 
     def to_dict(self) -> dict:
         d = dict(self.__dict__)

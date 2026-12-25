@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from ..gazetteer import distance_km, gazetteer
+from ..launch import PADS
 from .db import days_ago
 from .fusion import tokens as words
 
@@ -100,6 +101,33 @@ LIVE_TOOLS: list[dict] = [
     {
         "name": "market_odds",
         "description": "What prediction markets say about world events (crowd probabilities) and which jumped since yesterday. A price is an opinion, not evidence.",
+        "input_schema": _schema({"topic": _S}, []),
+    },
+    {
+        "name": "heard_in_air",
+        "description": "Was a blast in or near Eastern Europe heard by open infrasound arrays (Romania, Hungary, Germany)? A second, independent sense beside "
+        "listen_for_blast. Silence proves little: the winds decide. time = ISO UTC. 20-60 s.",
+        "input_schema": _schema({"where": _S, "time": _S, "minutes_unsure": _N}, ["where", "time"]),
+    },
+    {
+        "name": "rocket_plume",
+        "description": "Did a weather satellite see a rocket leave a launch site at a time? Americas and East Asia only, incl. North Korea. Many launches fall "
+        "between pictures, so no plume proves nothing. time = liftoff, ISO UTC. 10-40 s.",
+        "input_schema": _schema({"pad": {**_S, "enum": list(PADS)}, "time": _S}, ["pad", "time"]),
+    },
+    {
+        "name": "orbit_watch",
+        "description": "Satellites sitting close to another country's now, state satellites changing slot, and recent engine burns, from public orbits.",
+        "input_schema": _schema({}, []),
+    },
+    {
+        "name": "radar_weather",
+        "description": "How much military-band radar noise each of 16 whole regions makes, against its own past, from Sentinel-1. Never gives positions of radars.",
+        "input_schema": _schema({}, []),
+    },
+    {
+        "name": "learned_rules",
+        "description": "Rules Oracle wrote itself about what follows what in the world, tested by weekly bets. Leads only: about half are luck.",
         "input_schema": _schema({"topic": _S}, []),
     },
     {
@@ -502,7 +530,65 @@ class LiveTools:
         h = listen(lat, lon, parse_dt(time), min(max(minutes or 10, 1), 60), search_km=min(max(r, 60), 120))
         e = self.add("observation", "listen_for_blast", f"{label}: {h.sentence()}", time=h.time or time, lat=h.lat if h.found else lat, lon=h.lon if h.found else lon,
                      data={"found": h.found, "magnitude": h.magnitude, "limit": h.limit, "stations": len(h.heard_by)})  # fmt: skip
-        return {"evidence": e, "text": h.sentence(), "listed": h.listed, "would_have_heard_above": h.limit}
+        return {"evidence": e, "text": h.sentence(), "listed": h.listed, "would_have_heard_above": h.limit, "through_the_air": h.air and h.air["heard"]}
+
+    def t_heard_in_air(self, where: str, time: str, minutes_unsure: float | None = None) -> dict:
+        from ..ear import confirm
+        from ..models import parse_dt
+
+        lat, lon, label, _ = self._spot(where)
+        d = confirm(lat, lon, parse_dt(time), min(max(minutes_unsure or 3, 1), 45))
+        n = sum(h["p"] < 0.05 for h in d["arrays"])
+        t = f"{label}: " + (f"heard through the air by {n} of {len(d['arrays'])} microphone arrays, chance of luck {d['p']:.1%}" if d["heard"] else "not heard through the air above usual noise")
+        return {"evidence": self.add("observation", "heard_in_air", t, time=time, lat=lat, lon=lon, data={"p": d["p"], "heard": d["heard"]}), "text": t, "arrays": d["arrays"], "caution": "Silence proves little: upper winds decide who hears."}
+
+    def t_rocket_plume(self, pad: str, time: str) -> dict:
+        from datetime import timedelta
+
+        from .. import launch as L
+        from ..models import parse_dt
+
+        if pad not in L.PADS:
+            return {"error": f"unknown pad; one of {', '.join(L.PADS)}"}
+        at = parse_dt(time)
+        got = [p for p in L.look(pad, at - timedelta(minutes=1), at + timedelta(minutes=9)) if L.believable(p)]
+        name, lat, lon, _ = L.PADS[pad]
+        t = f"{name}: " + (f"a rocket plume in {len(got)} weather satellite pictures, first at {got[0].t}" if got else "no plume seen; it may have fallen between two pictures")
+        return {"evidence": self.add("observation", "rocket_plume", t, time=got[0].t if got else time, lat=lat, lon=lon, data={"pictures": len(got)}), "text": t, "plumes": [p.dict() for p in got[:6]]}
+
+    def _sense(self, name: str) -> dict:
+        from . import senses
+
+        h = self._hub()
+        d = senses.latest(h, name)
+        return d if d.get("at") else senses.run(h, name)
+
+    def t_orbit_watch(self) -> dict:
+        d = self._sense("orbits")
+        out = []
+        for p in [p for p in d.get("pairs", []) if p["state"]][:8]:
+            t = f"{p['a']} ({p['a_owner']}) is within {p['min_km']:.0f} km of {p['b']} ({p['b_owner']}) today"
+            out.append({"evidence": self.add("observation", "orbit_watch", t, data={"km": p["min_km"], "speed_ms": p["speed_ms"]}), "text": t})
+        return {"beside_others": out, "changing_slot": d.get("moving", [])[:10], "burns": d.get("burns", [])[:12], "caution": d.get("note", d.get("error", ""))}
+
+    def t_radar_weather(self) -> dict:
+        d = self._sense("radar")
+        out = []
+        for r in d.get("regions", []):
+            if r["state"] in ("louder", "quieter"):
+                t = f"{r['region']}: military-band radar noise {r['now']:.1%} against {r['usual']:.1%} usual ({r['state']}), to {r['readings'][-1]['z']}"
+                out.append({"evidence": self.add("observation", "radar_weather", t, time=r["readings"][-1]["z"], lat=r["lat"], lon=r["lon"]), "text": t})
+        rest = [{k: r.get(k) for k in ("region", "now", "usual", "state")} for r in d.get("regions", [])]
+        return {"changed": out, "all": rest, "caution": "Weather radars and civil links count too. Region level only."}
+
+    def t_learned_rules(self, topic: str | None = None) -> dict:
+        from . import crucible
+
+        b = crucible.board()
+        ws = [w for w in (topic or "").lower().split() if len(w) > 3]
+        rs = [r for r in b["rules"] if not ws or any(w in r["text"].lower() for w in ws)][:10]
+        out = [{"evidence": self.add("reference", "learned_rules", f"{r['text']}: came true {r['came_true']} of {r['fired']} times, usual {r['usual_would_be']}"), "text": r["text"]} for r in rs]
+        return {"rules": out, "next_week": b["next_week"][:6], "caution": b["note"]}
 
     def t_plant_heat(self, country: str) -> dict:
         from ..pulse import assess

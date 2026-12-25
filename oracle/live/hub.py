@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ..gazetteer import distance_km, near
 from ..http import log
-from . import feeds, fleet, fusion, movers, watch, waters
+from . import feeds, fleet, fusion, movers, skeptic, watch, waters
 from .blackbox import BlackBox
 from .db import LiveDB, days_ago
 from .model import LAYERS, Signal, now
@@ -228,6 +228,10 @@ class Hub:
         new = fusion.stabilise(new, old)
         for s in new:
             s.imagery = looks.get(s.id) or next(iter(self.db.looks(s.id)), None)
+        for s in new[:150]:
+            s.doubt = skeptic.attack(s, self)
+            s.score *= 1 - 0.5 * s.doubt["doubt"]  # what falls apart under questioning sinks in the list
+        new.sort(key=lambda s: -s.score)
         with self.lock:
             self.situations, self.sit_at = new, time.time()
         self._seal(lambda: self.box.add((f"situation:{s.id}", f"situation.{s.layer}", "fusion", s.last.timestamp(), sealed(s)) for s in new[:60]))
@@ -285,7 +289,7 @@ class Hub:
         self.ships = fleet.current(self.db.get("fleet_reports") or [])
         targets = [self._schedule, self._think, self._history]
         if self.cue_on:
-            targets += [self._look, self._watch]
+            targets += [self._look, self._watch, self._sense]
         for f in targets:
             t = threading.Thread(target=f, name=f.__name__.strip("_"), daemon=True)
             t.start()
@@ -400,6 +404,18 @@ class Hub:
                 log(f"  background job failed: {type(exc).__name__}: {exc}")
             self.stop_ev.wait(300)
 
+    def _sense(self) -> None:
+        """Orbits, radar noise, rocket plumes and the rule loop, each on its own clock."""
+        from . import senses
+
+        self.stop_ev.wait(150)
+        while not self.stop_ev.is_set():
+            for name in senses.due(self):
+                if self.stop_ev.is_set():
+                    return
+                senses.run(self, name)
+            self.stop_ev.wait(60)
+
     def run_shift(self) -> dict:
         from . import night
 
@@ -489,7 +505,7 @@ def sealed(s: fusion.Situation) -> dict:
     """What goes in the black box: coarse numbers, so only a real change makes a new entry."""
     return {"title": s.title, "layer": s.layer, "lat": round(s.lat, 2), "lon": round(s.lon, 2), "place": s.place, "country": s.country,
             "first": s.first.isoformat(timespec="minutes"), "severity": round(s.severity, 1), "confidence": round(s.confidence, 1),
-            "outlets": s.outlets, "sensors": len(s.sensors), "toll": s.toll}  # fmt: skip
+            "outlets": s.outlets, "sensors": len(s.sensors), "toll": s.toll, "doubt": (s.doubt or {}).get("verdict", "")}  # fmt: skip
 
 
 def brief(s: fusion.Situation) -> dict:
@@ -497,7 +513,7 @@ def brief(s: fusion.Situation) -> dict:
         "id": s.id, "layer": s.layer, "label": LAYERS.get(s.layer, (s.layer,))[0], "title": s.title, "lat": round(s.lat, 3), "lon": round(s.lon, 3),
         "place": s.place, "score": round(s.score, 3), "confidence": round(s.confidence, 2), "surprise": round(s.surprise, 2), "severity": round(s.severity, 2),
         "outlets": s.outlets, "why": s.why, "last": s.last.isoformat(timespec="minutes"), "first": s.first.isoformat(timespec="minutes"),
-        "radius_km": round(s.radius_km),
+        "radius_km": round(s.radius_km), "doubt": (s.doubt or {}).get("verdict", ""),
     }  # fmt: skip
 
 

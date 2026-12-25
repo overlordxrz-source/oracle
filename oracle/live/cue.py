@@ -49,6 +49,8 @@ def next_target(hub, top: int = 10):
     """The best situation nobody has looked at lately."""
     with hub.lock:
         sits = [s for s in hub.situations[:40] if watchable(s)][:top]
+    # Claims the Skeptic shook go first: a picture settles them, and a sound claim can wait.
+    sits.sort(key=lambda s: (s.doubt or {}).get("verdict") != "shaky")
     for s in sits:
         im = s.imagery
         if im is None:

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -509,6 +510,72 @@ def blackbox_at(t: datetime, hours: float = Query(48, gt=0, le=720), limit: int 
     strip = lambda e: {**e["data"], "ref": e["ref"], "rev": e["rev"], "known_ms": e["known_ms"], "event_ms": e["event_ms"]}  # noqa: E731
     sits.sort(key=lambda e: -(e["data"]["severity"] * e["data"]["confidence"]))
     return {**box.head(), "at": when, "situations": [strip(e) for e in sits[:limit]], "signals": len(sigs)}
+
+
+# ------------------------------------------------------------------ slow senses: orbits, radar noise, plumes, rules
+
+
+@router.get("/sense/{name}")
+def sense(name: str = PathParam(pattern="^(orbits|radar|plumes|loop)$")) -> dict:
+    """The latest answer of one slow sense. `at` is null until its first run has finished."""
+    from . import crucible, senses
+
+    d = senses.latest(hub(), name)
+    return d | crucible.board() if name == "loop" and not d.get("at") else d  # the rules ship with Oracle
+
+
+@router.post("/sense/{name}")
+def sense_now(name: str = PathParam(pattern="^(orbits|radar|plumes|loop)$")) -> dict:
+    from . import senses
+
+    return {"job": jobs.submit(name, senses.run, hub(), name)}
+
+
+class LaunchBody(BaseModel):
+    pad: str = Field(pattern="^[a-z]{3,20}$")
+    time: datetime
+    minutes: float = Field(9, ge=2, le=40)
+
+
+@router.get("/pads")
+def launch_pads() -> list[dict]:
+    from ..launch import PADS
+
+    return [{"key": k, "name": p[0], "lat": p[1], "lon": p[2]} for k, p in PADS.items()]
+
+
+@router.post("/launch")
+def look_for_launch(body: LaunchBody) -> dict:
+    """Did a weather satellite see a rocket leave this place just after this time?"""
+    from .. import launch as L
+
+    if body.pad not in L.PADS:
+        raise HTTPException(404, "no weather satellite watch for that place")
+    t = body.time if body.time.tzinfo else body.time.replace(tzinfo=timezone.utc)
+    if t > datetime.now(timezone.utc) - timedelta(minutes=8):
+        raise HTTPException(400, "give the pictures about ten minutes to arrive")
+
+    def go() -> dict:
+        got = [p.dict() for p in L.look(body.pad, t - timedelta(minutes=1), t + timedelta(minutes=body.minutes)) if L.believable(p)]
+        return {"pad": L.PADS[body.pad][0], "lat": L.PADS[body.pad][1], "lon": L.PADS[body.pad][2], "plumes": got}
+
+    return {"job": jobs.submit("launch", go)}
+
+
+class EarBody(BaseModel):
+    lat: float = Field(ge=-85, le=85)
+    lon: float = Field(ge=-180, le=180)
+    time: datetime
+    slack: float = Field(3, ge=1, le=45)
+
+
+@router.post("/ear")
+def ear_confirm(body: EarBody) -> dict:
+    """Was this blast also heard through the air, by microphone arrays hundreds of km away?"""
+    from ..ear import confirm
+
+    t = body.time if body.time.tzinfo else body.time.replace(tzinfo=timezone.utc)
+    return {"job": jobs.submit("ear", lambda: confirm(body.lat, body.lon, t, body.slack))}
 
 
 # ------------------------------------------------------------------ harbours

@@ -272,6 +272,9 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   <button data-mode="boom"><i></i>Shockwave</button>
   <button data-mode="econ"><i></i>Economy</button>
   <button data-mode="odds"><i></i>Odds</button>
+  <button data-mode="space"><i></i>Space</button>
+  <button data-mode="radar"><i></i>Radar</button>
+  <button data-mode="rules"><i></i>Rules</button>
   <button data-mode="rewind"><i></i>Rewind</button>
   <div class="sepr"></div>
   <button data-mode="imagery"><i></i>Imagery</button>
@@ -461,6 +464,26 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
     <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Rewind</h2><p>The world as Oracle knew it at a moment, with nothing it learned later.</p></div>
     <div class="sec"><input id="rwt" type="range" min="0" max="1000" value="1000" aria-label="Moment"><div class="status" id="rwstat"></div><button class="btn full" id="rwcheck">Check the record for tampering</button></div>
     <div class="scroll" id="rwlist"></div>
+  </section>
+
+  <!-- SPACE -->
+  <section class="mode" data-mode="space">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Space</h2><p id="spsub">Who sits next to whose satellite, who moved, and which rockets were seen leaving.</p></div>
+    <div class="sec"><div class="seg" id="spkind"><button data-v="pairs" class="on">Neighbours</button><button data-v="moves">Moves</button><button data-v="plumes">Launches</button></div>
+      <div id="splaunch" style="display:none;margin-top:10px"><div class="row"><div><label class="l cap" for="spad">Launch site</label><select id="spad" class="in"></select></div><div><label class="l cap" for="swhen">Liftoff, UTC</label><input id="swhen" class="in" type="datetime-local"></div></div><button class="btn pri full" id="spgo">Look for the plume</button></div></div>
+    <div class="scroll" id="splist"></div>
+  </section>
+
+  <!-- RADAR NOISE -->
+  <section class="mode" data-mode="radar">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Radar noise</h2><p>How much of Europe's radar satellite picture is spoiled by powerful radars on the ground, region by region. Never a position.</p></div>
+    <div class="scroll" id="radlist"></div>
+  </section>
+
+  <!-- RULES -->
+  <section class="mode" data-mode="rules">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Rules</h2><p id="rulesub">What follows what in the world, as Oracle worked it out by itself.</p></div>
+    <div class="scroll" id="rulelist"></div>
   </section>
 
   <!-- TRACKS -->
@@ -1438,5 +1461,6 @@ loadStats();
 <script src="/static/war.js"></script>
 <script src="/static/intel.js"></script>
 <script src="/static/frontier.js"></script>
+<script src="/static/deep.js"></script>
 </body>
 </html>

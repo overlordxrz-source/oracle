@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oracle-osint"
-version = "0.7.0"
+version = "0.8.0"
 description = "Free satellite OSINT: imagery search, foundation-model search, detection, change, tracking, super-resolution, aircraft in flight, and an evidence-citing investigation agent"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,7 @@ dependencies = [
   "uvicorn>=0.25",
   "sgp4>=2.22",                     # overpass prediction (pure Python, tiny)
   "h3>=4.1",                        # GPS interference map cells
+  "h5py>=3.8",                      # weather satellite files (GOES, GEO-KOMPSAT)
   "websockets>=12",                 # optional live ship feed (aisstream.io)
 ]
 

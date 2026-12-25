@@ -207,6 +207,8 @@ def cmd_listen(a: argparse.Namespace) -> None:
     print(f"listening around {label} ...", file=sys.stderr)
     h = listen(lat, lon, parse_dt(a.when), a.minutes, a.search)
     print(h.sentence())
+    if h.air and h.air["arrays"]:
+        print("Heard through the air too." if h.air["heard"] else "Not heard through the air, which proves little: the wind decides.")
     for s in h.heard_by[: a.limit]:
         print(f"  {s['station']:<10} {s['km']:>4} km  {'P ' if s['p'] else '  '}{'S' if s['s'] else ''}")
 
@@ -312,6 +314,76 @@ def cmd_blackbox(a: argparse.Namespace) -> None:
         box.close()
 
 
+def cmd_ear(a: argparse.Namespace) -> None:
+    from ..ear import confirm
+    from ..models import parse_dt
+
+    lat, lon, label = _place(a.where)
+    d = confirm(lat, lon, parse_dt(a.when), a.slack)
+    print(f"{label}: {'heard through the air' if d['heard'] else 'not heard above the usual noise'} (chance it is luck: {d['p']:.1%})")
+    for h in d["arrays"]:
+        got = f"{h['heard_s']:.0f} s of sound from {h['from_deg']:.0f} deg at {h['arrival'][11:19]}" if h["arrival"] else "nothing from that direction"
+        print(f"  {h['array']:<26}{h['km']:>5.0f} km, expected from {h['bearing']:.0f} deg: {got}; usually {h['usual_s']:.0f} s")
+    if d["note"]:
+        print(d["note"])
+
+
+def cmd_launch(a: argparse.Namespace) -> None:
+    from datetime import timedelta
+
+    from .. import launch as L
+    from ..models import parse_dt
+
+    if a.pad == "list" or a.pad not in L.PADS or not a.when:
+        for k, p in L.PADS.items():
+            print(f"  {k:<13}{p[0]}")
+        return
+    t = parse_dt(a.when)
+    got = [p for p in L.look(a.pad, t - timedelta(minutes=1), t + timedelta(minutes=a.minutes)) if L.believable(p)]
+    print(f"{L.PADS[a.pad][0]}: " + (f"plume seen in {len(got)} pictures" if got else "no plume seen. It may have fallen between two pictures."))
+    for p in got:
+        print(f"  {p.t}  {p.sat} {p.scene:<6} {p.vapour_k:.0f} K warmer in the vapour band, {p.heat_k:.0f} K in heat, {p.km_from_pad:.0f} km from the pad")
+
+
+def cmd_orbits(a: argparse.Namespace) -> None:
+    from ..orbit import Elements, survey
+
+    el = Elements()
+    el.pull()
+    d = survey(el)
+    el.close()
+    print(f"{d['satellites']} satellites, newest orbit {d['record']['newest']}")
+    print("Beside someone else's:")
+    for p in d["pairs"]:
+        if p["state"] or a.all:
+            print(f"  {p['a'][:28]:<29}{p['a_owner']:<6}beside {p['b'][:28]:<29}{p['b_owner']:<6}{p['min_km']:>6.0f} km at closest today")
+    print("State craft changing slot:")
+    for m in d["moving"]:
+        print(f"  {m['name'][:28]:<29}{m['owner']:<6}{m['deg_per_day']:+.1f} degrees a day, now over {m['lon']:.0f} E")
+    print("Engine burns:" if d["burns"] else "Engine burns: none yet. They need about a week of recorded orbits.")
+    for b in d["burns"][:25]:
+        print(f"  {b['when']}  {b['name'][:28]:<29}{b['da_m']:+8.0f} m  {b['dv_ms']:.2f} m/s")
+
+
+def cmd_radar(a: argparse.Namespace) -> None:
+    from ..radarweather import survey
+
+    for r in survey():
+        s = "".join(" .:-=+*#%@"[min(int(x["share"] * 25), 9)] if x["moments"] else "?" for x in r["readings"])
+        print(f"  {r['region'][:40]:<41}{s}  {(r.get('now') or 0):>5.1%} (usual {(r.get('usual') or 0):.1%})  {r['state']}")
+
+
+def cmd_rules(a: argparse.Namespace) -> None:
+    from . import crucible
+
+    b = crucible.board(crucible.update())
+    t, sh = b["tally"], b["report"]["shuffled"]
+    print(f"{t['tried']} rules written, {t['kept']} earned their place, {t['dropped']} dropped, {t['on_trial']} on trial.")
+    print(f"On shuffled history the same loop keeps {sh['kept_mean']} on average and {sh['kept_max']} at most, so about half of these are luck.")
+    for r in b["rules"][: a.limit]:
+        print(f"  {r['text']}. Fired {r['fired']} times, came true {r['came_true']}, usual would be {r['usual_would_be']}.")
+
+
 def register(sub) -> None:
     sp = sub.add_parser("listen", help="did seismometers feel an explosion near here around this time?")
     sp.add_argument("where", help="lat,lon or a place")
@@ -335,6 +407,29 @@ def register(sub) -> None:
     sp.add_argument("--forecast", metavar="ID", help="have Oracle forecast this question now (needs a language model)")
     sp.add_argument("-n", "--limit", type=int, default=25)
     sp.set_defaults(fn=cmd_odds)
+
+    sp = sub.add_parser("ear", help="was a blast heard through the air, by open microphone arrays in Eastern Europe?")
+    sp.add_argument("where", help="lat,lon or a place")
+    sp.add_argument("when", help="when it happened, UTC")
+    sp.add_argument("--slack", type=float, default=3, help="how unsure the time is, in minutes (default 3)")
+    sp.set_defaults(fn=cmd_ear)
+
+    sp = sub.add_parser("launch", help="did a weather satellite see a rocket leave this pad?")
+    sp.add_argument("pad", help="a pad, e.g. canaveral, wenchang, northkorea; 'list' shows all")
+    sp.add_argument("when", nargs="?", help="liftoff or a little before, UTC")
+    sp.add_argument("--minutes", type=float, default=9)
+    sp.set_defaults(fn=cmd_launch)
+
+    sp = sub.add_parser("orbits", help="satellites sitting beside someone else's, changing slot, or burning their engines")
+    sp.add_argument("--all", action="store_true", help="list ordinary neighbours too")
+    sp.set_defaults(fn=cmd_orbits)
+
+    sp = sub.add_parser("radar", help="how loud each region's military-band radars are, against its own past")
+    sp.set_defaults(fn=cmd_radar)
+
+    sp = sub.add_parser("rules", help="the rules Oracle wrote about the world, and how its bets on them are going")
+    sp.add_argument("-n", "--limit", type=int, default=15)
+    sp.set_defaults(fn=cmd_rules)
 
     sp = sub.add_parser("blackbox", help="the tamper-evident record of what Oracle knew and when")
     sp.add_argument("do", nargs="?", default="status", choices=["status", "verify", "at", "export", "anchor"])

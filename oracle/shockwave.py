@@ -25,6 +25,7 @@ from scipy.optimize import least_squares
 from scipy.signal import butter, sosfilt, sosfiltfilt
 
 from .config import CACHE_DIR, USER_AGENT
+from .http import log
 from .mseed import Trace, read
 
 UTC = timezone.utc
@@ -265,6 +266,7 @@ class Heard:
     listened: int = 0
     gap_deg: float = 360.0  # widest direction with no station that heard it
     offset_km: float | None = None  # from the place asked about
+    air: dict | None = None  # what microphone arrays heard of it, where any are in reach
     limit: float | None = None  # magnitude that should have been heard here at the time
     note: str = ""
     listed: dict | None = None  # the same event in an analyst's catalogue
@@ -563,5 +565,11 @@ def listen(
         h = analyse(sts, tr, lat, lon, a, b, search_km, **kw)
         if h.found:
             h.listed = catalogued(c, h)
+            try:
+                from .ear import confirm  # it borrows this module's geometry
+
+                h.air = confirm(h.lat, h.lon, h.time, 1, wait_s=20)  # a slow archive must not hold up the answer
+            except Exception as exc:  # noqa: BLE001 - a second opinion, never essential
+                log(f"  second ear: {type(exc).__name__}: {exc}")
     h.centres = {**note, "bad_records": bad}
     return h

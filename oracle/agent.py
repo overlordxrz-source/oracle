@@ -783,6 +783,12 @@ def _specialist(inv: Investigation, on_step) -> bool:
         call = ("shipping_ripple", {"kind": kind + "s"} if kind else {})
     elif re.search(r"\bodds\b|prediction market|polymarket|manifold", q, re.I):
         call = ("market_odds", {"topic": q})
+    elif re.search(r"\bsatellites?\b.*\b(beside|next to|close|near|shadow|inspect|stalk|follow|maneuv|manoeuv|burn|mov(e|ed|ing))|\bengine burns?\b", q, re.I):
+        call = ("orbit_watch", {})
+    elif re.search(r"\bradars?\b.*\b(noise|loud|activ|louder|quiet)|\bradar weather\b", q, re.I):
+        call = ("radar_weather", {})
+    elif re.search(r"\brules?\b.*\b(learn|wrote|found|discover)|\bwhat (follows|predicts)\b", q, re.I):
+        call = ("learned_rules", {})
     if not call:
         return False
     inv.engine = "playbook"
@@ -797,6 +803,9 @@ def _specialist(inv: Investigation, on_step) -> bool:
         "plant_heat": f"No plant in {r.get('country')} bright enough to judge has gone cold.",
         "shipping_ripple": "No strait is far from its own normal.",
         "market_odds": "No open market matches that.",
+        "orbit_watch": "No state satellite is close to someone else's today.",
+        "radar_weather": "Every region is within its own usual range.",
+        "learned_rules": "No rule has earned its place.",
     }
     out = ["**Bottom line**"] + ([f"- {e.summary} [{e.id}]" for e in ev[:10]] or [f"- {none.get(call[0], 'Nothing found.')}"])
     gaps = [r[k] for k in ("note", "caution") if r.get(k)]

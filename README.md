@@ -37,9 +37,17 @@ No accounts, no API keys, no paid data.
     without seeing the price and scored in public.
 15. **Can't rewrite its past.** Everything it learns goes into a sealed record. Rewind to any
     moment and see only what was known then.
-16. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
+16. **Argues with itself.** The Skeptic attacks every conclusion: wrong pin, copied text, old
+    story, threat instead of event. What it shakes goes to the satellites first.
+17. **Watches space.** Which state satellite sits beside someone else's, which one moved, and
+    which rockets a weather satellite saw leaving.
+18. **Feels radar noise.** How loud each region's powerful radars are against its own past.
+    Whole regions only, never a position.
+19. **Teaches itself.** It writes rules about what follows what, seals its bets, keeps score
+    and drops what fails.
+20. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
    It runs on Claude, on Groq's free tier, on a local Ollama model, or with no model at all.
-17. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
+21. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
    dates with a same-object probability, detects change, and spots aircraft in flight on
    10 m imagery.
 
@@ -54,6 +62,10 @@ No accounts, no API keys, no paid data.
 | Shockwave: the Beirut explosion, heard by 11 stations | Economy: Czech steel going cold, month by month |
 |---|---|
 | ![Shockwave](docs/shockwave.jpg) | ![Economy](docs/economy.jpg) |
+
+| Space: who sits beside whose satellite today | A rocket leaving Vandenberg, seen by a weather satellite |
+|---|---|
+| ![Space](docs/space.jpg) | ![Launch Watch](docs/launch.jpg) |
 
 Imagery in the screenshots: Copernicus Sentinel, Esri, Maxar/Vantor, Nearmap, Earthstar Geographics.
 
@@ -251,6 +263,13 @@ oracle pulse     COUNTRY                          # which plants went cold, and 
 oracle ripple    [all|tankers|containers]         # straits off their normal, and what moved with them
 oracle odds                                       # prediction markets beside Oracle's own forecasts
 oracle blackbox  [status|verify|at|export|anchor] # the sealed record
+oracle ear       WHERE TIME [--slack MIN]         # was that blast heard through the air as well?
+
+# space, radar noise, self-taught rules
+oracle orbits                                     # satellites beside someone else's, moving, burning
+oracle launch    PAD TIME                         # did a weather satellite see the rocket go?
+oracle radar                                      # each region's radar noise against its own past
+oracle rules                                      # what Oracle worked out by itself, and its score
 
 # imagery
 oracle search    WHERE [-r KM] [--days N | --start D --end D | --date D] [-s a,b] [--max-cloud P] [--sort best|resolution|date|cloud]
@@ -422,6 +441,68 @@ Read "likely within" loosely. It held for 96% and 92% of the US blasts, but thos
 set it, and Beirut missed: 33 km off with 27 stated, because most stations were far away.
 Magnitudes run about 0.4 low. Shells, drones and most missiles are too small to hear, and
 Ukraine has few open stations. It can't tell a blast from a shallow earthquake.
+
+**The second ear.** Where microphone arrays for very low sound are open (Romania, Hungary,
+Germany), Oracle asks whether the blast also came through the air from the right direction at
+the right time. Of ten known blasts in Ukraine and Russia it heard one, the Khmelnytskyi depot
+of May 2023, at all three arrays, up to 964 km away. The wind decides who hears, so silence
+means little. On quiet days 0 to 5% of random places also pass, so it never claims better than 3%.
+
+### The Skeptic
+
+Every situation is attacked with rules, no language model needed. We planted errors in 109 real
+stories. Half were used to write the rules; these are the scores on the other half:
+
+| Planted error | Doubted |
+|---|---|
+| Many copies of one text | 93% |
+| An old story told as new | 69% |
+| Pin moved to another country | 65% |
+| A drill, film or figure of speech, worded in new ways | 40% |
+| Nothing planted | 9%, some of them rightly: a bombing in Pakistan that Oracle had pinned in Afghanistan |
+
+A doubted story sinks in the list and gets the next satellite look. One seen from orbit is doubted less.
+
+### Space: Orbit Watch and Launch Watch
+
+*Orbit Watch* keeps the public orbit of every satellite from the day you start it. Neighbours are
+state craft within about 90 km of someone else's, by today's orbits. Engine burns are steps in
+height that drag can't explain. Checked against operators' own logs, for satellites it was not
+tuned on, it found 41 of 64 burns of SPOT-2, 11 of 21 of SPOT-5 and 12 of 34 of Envisat (counting
+those over 25 m), usually a day later, with about one unexplained alarm a year each.
+
+*Launch Watch* looks for a spot that turns warm in a water-vapour band and a heat band at once:
+a rocket plume, above most of the weather. The rule was set on 2025 and then tried once on 2026:
+
+| 2026 | Seen |
+|---|---|
+| American launches with a picture 60 to 190 s after liftoff | 44 of 54 |
+| All American launches | 45 of 97 |
+| East Asian launches with such a picture | 4 of 24 |
+| All East Asian launches | 7 of 91 |
+| North Korean missile launches | 0 of 9 |
+| False alarms at quiet times, American sites | 0 of 119 |
+| False alarms at quiet times, East Asian sites | 0 of 108 |
+
+So it is good over America and poor over Asia, where pictures come every 10 minutes and rockets
+are smaller. No free weather satellite covers Europe, Russia or the Middle East without an account.
+`ORACLE_PADS=canaveral,vandenberg` watches those sites all the time, at up to 1 GB a day each.
+
+### Radar Weather
+
+Powerful C-band radars on the ground spoil Sentinel-1's own picture, and ESA notes it in every
+file. Oracle counts the spoiled share per region per 12 days. Eastern Ukraine went from 0.9% in
+December 2021 to about 22% now; the Sahara and the Amazon stay near zero. Weather radars and radio
+links count too. Oracle refuses any box under 3 degrees: this is a mood, not a map of radars.
+
+### The loop that teaches itself
+
+Each week Oracle marks what was unusual in 227 series (deaths, news, jamming, outages, ships). It
+writes rules of the form "after this, that", lets each bet every week, and keeps only those that
+beat the plain habit of the place. Replayed over July 2023 to December 2026 it wrote 560 rules and
+kept 31. Fed 25 shuffled histories it kept 16 on average and never more than 24, so there is
+something real in it and **about half the kept rules are luck**. Its forecasts were 6% better than
+the plain ones, but 2 of 25 shuffled runs did as well. Only the bets it seals from now on count.
 
 ### Pulse and Ripple
 
@@ -780,7 +861,7 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 165 offline tests: shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
+pytest              # 193 offline tests: launches, orbits, radar noise, second ear, the Skeptic, the rule loop, shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
                     # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked
