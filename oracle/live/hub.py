@@ -380,7 +380,7 @@ class Hub:
 
     def _watch(self) -> None:
         """The slow jobs, one at a time: tripwire history, dark ship hunts, the night shift."""
-        from . import night, tripwire
+        from . import night, ripple, tripwire
 
         self.stop_ev.wait(90)
         trip_at = 0.0
@@ -390,6 +390,7 @@ class Hub:
                     trip_at = time.time()
                     tripwire.refresh()
                     self._seal(lambda: self.box.add(tripwire.to_seal(tripwire.assess())))
+                    self._seal(lambda: self.box.add(ripple.to_seal()))
                 key = waters.due(self.db)
                 if key:
                     waters.hunt_water(self.db, key)

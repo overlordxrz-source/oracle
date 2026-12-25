@@ -117,6 +117,26 @@ def off_normal(names: list[str], w: np.ndarray, t: int | None = None, z: float =
     return sorted(out, key=lambda r: -abs(r["change"]))
 
 
+def to_seal() -> list[tuple[str, str, str, float, dict]]:
+    """The newest week of every strait for the black box, normal ones too: a quiet reading is also knowledge."""
+    d = fetch()
+    end = (date.fromisoformat(d["first"]) + timedelta(d["days"] - 1)).isoformat()
+    at = datetime.fromisoformat(end).replace(tzinfo=timezone.utc).timestamp()
+    out = []
+    for kind in KINDS:
+        names, w = weekly(d, kind)
+        t = len(w) - 1
+        mid, sd = normal(w, t)
+        alarm = {r["strait"] for r in off_normal(names, w, t)}
+        for j, k in enumerate(names):
+            if np.isfinite(w[t, j]) and mid[j] > 0:
+                out.append((f"strait:{kind}:{k}:{end}", "economy.strait", "portwatch", at,
+                            {"strait": k, "ships": kind, "week_to": end, "now": round(float(w[t, j]), 1), "usual": round(float(mid[j]), 1),
+                             "change": round(float(w[t, j] / mid[j] - 1), 3), "z": round(float((w[t, j] - mid[j]) / sd[j]), 2),
+                             "alarm": k in alarm}))  # fmt: skip
+    return out
+
+
 def _moves(w: np.ndarray) -> np.ndarray:
     """Each strait's log change over four weeks, minus the season and what world shipping did."""
     x = np.log(np.maximum(w, 0.5))

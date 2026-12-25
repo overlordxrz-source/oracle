@@ -780,7 +780,7 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 164 offline tests: shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
+pytest              # 165 offline tests: shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
                     # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked

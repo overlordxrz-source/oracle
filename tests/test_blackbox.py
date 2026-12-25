@@ -72,3 +72,19 @@ def test_signals_round_trip(box):
     s = Signal("x1", "usgs", "quake", datetime(2026, 1, 1, tzinfo=timezone.utc), 1.0, 2.0, "M5")
     assert box.add_signals([s]) == 1 and box.add_signals([s]) == 0
     assert Signal.from_dict(next(box.entries(kind="signal"))["data"]) == s
+
+
+def test_every_strait_reading_is_sealed_once(tmp_path, monkeypatch):
+    from oracle.live import ripple
+
+    n = 60 * 7
+    quiet = [30.0 + (i % 3) for i in range(n)]
+    cut = quiet[:-7] + [6.0] * 7
+    d = {"first": "2025-01-01", "days": n, "straits": {k: dict.fromkeys(ripple.KINDS, v) for k, v in (("A", quiet), ("B", cut))}}
+    monkeypatch.setattr(ripple, "fetch", lambda: d)
+    b = BlackBox(tmp_path / "b.db")
+    assert b.add(ripple.to_seal()) == 2 * len(ripple.KINDS)
+    assert b.add(ripple.to_seal()) == 0  # nothing new, nothing written
+    rows = {e["data"]["strait"]: e["data"] for e in b.entries(kind="economy.strait")}
+    assert rows["B"]["alarm"] and rows["B"]["change"] < -0.7 and not rows["A"]["alarm"]
+    b.close()
