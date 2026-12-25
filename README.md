@@ -30,9 +30,16 @@ No accounts, no API keys, no paid data.
 10. **Works while you sleep.** The night analyst weighs competing explanations for the open
     questions and leaves a morning brief.
 11. **Plays any event as a film** over real 3D terrain, and saves it as a video.
-12. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
+12. **Hears explosions.** Public earthquake sensors place and size a big blast, reported or not.
+13. **Feels the economy.** Which steelworks and smelters went cold, seen by their heat from
+    orbit, and which straits carry fewer ships than usual.
+14. **Bets against the crowd, on paper.** Prediction markets beside Oracle's own number, made
+    without seeing the price and scored in public.
+15. **Can't rewrite its past.** Everything it learns goes into a sealed record. Rewind to any
+    moment and see only what was known then.
+16. **Investigates.** `oracle ask` plans, runs the tools and answers with numbered evidence.
    It runs on Claude, on Groq's free tier, on a local Ollama model, or with no model at all.
-13. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
+17. **Searches the planet like a database** (AlphaEarth embeddings), tracks objects across
    dates with a same-object probability, detects change, and spots aircraft in flight on
    10 m imagery.
 
@@ -43,6 +50,10 @@ No accounts, no API keys, no paid data.
 | A film: the Beirut port explosion, found by radar | Tripwire, with its record |
 |---|---|
 | ![Film](docs/film.jpg) | ![Tripwire](docs/tripwire.jpg) |
+
+| Shockwave: the Beirut explosion, heard by 11 stations | Economy: Czech steel going cold, month by month |
+|---|---|
+| ![Shockwave](docs/shockwave.jpg) | ![Economy](docs/economy.jpg) |
 
 Imagery in the screenshots: Copernicus Sentinel, Esri, Maxar/Vantor, Nearmap, Earthstar Geographics.
 
@@ -170,6 +181,10 @@ slim dock on the left:
 - **Dark ships.** Hunt a watched strait, or follow silent hulls over three passes.
 - **Damage.** Radar before and after a date, on the map or as a film.
 - **Clip check.** Drop in a photo or video with its claimed place and time.
+- **Shockwave.** Give a place and a rough time; see who felt it and play the wave outward.
+- **Economy.** Straits against their own past year, and a country's plants by their heat.
+- **Odds.** What the markets moved on since yesterday, Oracle's own number, and the score.
+- **Rewind.** Drag back to a moment. *Check the record* proves nothing was changed since.
 - **3D** (top right) puts real terrain under everything. *Play as film* in any situation
   tells it in shots: the globe, the reports, the satellite crossing, before, after, verdict.
 - **Basemaps.** *Sharpest* (Esri), *Yesterday* (NASA, 250 m, the whole planet daily) and
@@ -229,6 +244,13 @@ oracle dark      [WATER] [--passes 3]             # ships radar sees that don't 
 oracle blast     WHERE DATE [-r 2]                # buildings that changed for good after a date
 oracle clip      FILE [--where W] [--when T] [--shadow 1.4]
 oracle night     [--last] [--plain]               # work through the open questions now
+
+# explosions, economy, odds, the record
+oracle listen    WHERE TIME                       # was there a big blast? place, time, size
+oracle pulse     COUNTRY                          # which plants went cold, and when
+oracle ripple    [all|tankers|containers]         # straits off their normal, and what moved with them
+oracle odds                                       # prediction markets beside Oracle's own forecasts
+oracle blackbox  [status|verify|at|export|anchor] # the sealed record
 
 # imagery
 oracle search    WHERE [-r KM] [--days N | --start D --end D | --date D] [-s a,b] [--max-cloud P] [--sort best|resolution|date|cloud]
@@ -382,6 +404,53 @@ The footage is deleted after the check.
 The skyline test only draws the real hills over the picture for you to compare. As a
 judge it failed: on 16 street photos with known positions it recognised the true place once,
 and a wrong place once. So it has no vote.
+
+### Shockwave
+
+Downloads the raw shaking from up to 32 open stations, then asks which point and second
+explain the most arrivals at once. The same search on shuffled data says how good a match
+luck can make. If nothing is found it says how big a blast it *would* have heard.
+
+| Test | Result |
+|---|---|
+| 32 US quarry and mine blasts not used for tuning | 26 found, none misplaced; typical miss 2.8 km and 0.75 s |
+| 32 quiet moments at the same places | 2 false alarms, both below magnitude 1 |
+| 31 events in eastern Europe | above its own stated limit it heard 13 of 15, though one fix was 72 km off and one was a neighbouring blast; below the limit, 1 of 16 |
+| Beirut 2020, Nord Stream 2022 (two), Toropets 2024 | all heard, 4 to 54 km off |
+
+Read "likely within" loosely. It held for 96% and 92% of the US blasts, but those tests helped
+set it, and Beirut missed: 33 km off with 27 stated, because most stations were far away.
+Magnitudes run about 0.4 low. Shells, drones and most missiles are too small to hear, and
+Ukraine has few open stations. It can't tell a blast from a shallow earthquake.
+
+### Pulse and Ripple
+
+*Pulse* follows NASA's nightly heat detections at each plant and raises an alarm when the
+dark spell is longer than cloud (measured at each site) and the plant's own habits explain.
+Port Talbot's last glow was 28 September 2024, two days before its last iron; Ostrava's was
+23 October 2023, the day its furnace stopped. Replayed over the UK, Czechia, Poland,
+Slovakia and Italy it raised 22 alarms in about 265 plant-years. **Only three were closures.**
+Most of the rest were plants that later came back, so an alarm means "stopped", not "closed".
+As a guide to a country's metal output it is weak (correlation 0.33), so it isn't sold as one.
+The open archive ends about a year back.
+
+*Ripple* compares ships through 28 straits with each one's own past year (IMF PortWatch). By
+26 December 2023 it flagged Bab el-Mandeb at −29%; by 1 February 2024, −56%, with Suez at −47%
+and the Cape of Good Hope at +61%. It lists straits that have moved together more than chance
+allows. There are few, and a shared habit is not a cause.
+
+### Odds and the black box
+
+*Odds* reads Polymarket and Manifold and never trades. A language model gets the question, the
+rules and Oracle's evidence, but not the price. Only its first number counts, and there is no
+verdict before 30 answered questions. **None have been answered yet, so nothing shows that
+Oracle is any good at this.** It needs a model: Groq's free tier, Ollama or Claude.
+
+The *black box* is an append-only log where every entry carries the hash of the one before, so
+a later edit breaks the chain. It stores when a thing happened and, separately, when Oracle
+learned it, which is what a fair backtest needs. `oracle blackbox export` writes JSON lines for
+other tools. A chain alone can't stop someone rebuilding the whole file; `anchor` closes that
+gap by sending only the latest hash to OpenTimestamps, and runs only when you ask.
 
 ### Night analyst
 
@@ -676,6 +745,9 @@ exists** is flagged dark.
   maps and Danish Maritime Authority AIS (for validation), Open-Meteo weather (CC BY 4.0),
   Mapzen terrain tiles on AWS, `JianyuanWang/skyseg` sky model (MIT), Panoramax street photos
   (for validation).
+- **Explosions, economy, odds:** EarthScope, GEOFON, ORFEUS and other FDSN data centres, USGS
+  and EMSC catalogues, NASA FIRMS archive, IMF PortWatch, Wikidata (CC0), Polymarket and
+  Manifold public APIs.
 - **Live feeds:** GDELT, GeoNames (CC BY 4.0), adsb.lol (ODbL), Fintraffic Digitraffic
   (CC BY 4.0), NASA FIRMS and GIBS, USGS, GDACS, gpsjam.org, IODA, CelesTrak and USNI News.
 - **Licences:** AlphaEarth embeddings are CC BY 4.0 ("The AlphaEarth Foundations
@@ -708,7 +780,7 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 129 offline tests: tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
+pytest              # 164 offline tests: shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
                     # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked

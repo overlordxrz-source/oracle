@@ -80,6 +80,33 @@ LIVE_TOOLS: list[dict] = [
         "Needs about two weeks of passes after the date. date = YYYY-MM-DD of the strike, quake or explosion. 20-60 s.",
         "input_schema": _schema({"where": _S, "date": _S, "radius_km": _N}, ["where", "date"]),
     },
+    {
+        "name": "listen_for_blast",
+        "description": "Did public seismometers feel an explosion near a place around a time? Gives second, place, magnitude, or how big a blast would have "
+        "been heard. Any date since about 2000. Only large blasts carry (depots, ports, big bombs; not shells or drones). time = ISO UTC. 10-40 s.",
+        "input_schema": _schema({"where": _S, "time": _S, "minutes": _N}, ["where", "time"]),
+    },
+    {
+        "name": "plant_heat",
+        "description": "Steelworks, coke plants, smelters and flares in a country judged by their heat from orbit: which went cold, and the last day they glowed. "
+        "Archive ends some months back; the answer says when.",
+        "input_schema": _schema({"country": _S}, ["country"]),
+    },
+    {
+        "name": "shipping_ripple",
+        "description": "Which of the world's 28 straits and canals carry far more or fewer ships than normal now, for how long, and which others have moved with them.",
+        "input_schema": _schema({"kind": {**_S, "enum": ["all", "tankers", "containers"]}}, []),
+    },
+    {
+        "name": "market_odds",
+        "description": "What prediction markets say about world events (crowd probabilities) and which jumped since yesterday. A price is an opinion, not evidence.",
+        "input_schema": _schema({"topic": _S}, []),
+    },
+    {
+        "name": "world_as_known",
+        "description": "What Oracle had recorded about the world by a past moment, with nothing learned later mixed in. time = ISO UTC. Only covers times Oracle was running.",
+        "input_schema": _schema({"time": _S, "topic": _S}, ["time"]),
+    },
 ]
 
 
@@ -466,3 +493,65 @@ class LiveTools:
         e = self.add("observation", "blast_radar", f"{label}, after {date}: {b.sentence()}", time=b.after[-1], lat=lat, lon=lon,
                      data={"damaged_ha": round(b.damaged_ha, 1), "share": round(b.share, 3), "seen": bool(b.seen)}, links={"after": f"/api/live/look/{save_blast(b)}/after"})  # fmt: skip
         return {"evidence": e, "text": b.sentence(), "places": b.blobs[:6]}
+
+    def t_listen_for_blast(self, where: str, time: str, minutes: float | None = None) -> dict:
+        from ..models import parse_dt
+        from ..shockwave import listen
+
+        lat, lon, label, r = self._spot(where)
+        h = listen(lat, lon, parse_dt(time), min(max(minutes or 10, 1), 60), search_km=min(max(r, 60), 120))
+        e = self.add("observation", "listen_for_blast", f"{label}: {h.sentence()}", time=h.time or time, lat=h.lat if h.found else lat, lon=h.lon if h.found else lon,
+                     data={"found": h.found, "magnitude": h.magnitude, "limit": h.limit, "stations": len(h.heard_by)})  # fmt: skip
+        return {"evidence": e, "text": h.sentence(), "listed": h.listed, "would_have_heard_above": h.limit}
+
+    def t_plant_heat(self, country: str) -> dict:
+        from ..pulse import assess
+
+        d = assess(country)
+        out = []
+        for r in [r for r in d["sites"] if r["state"] == "cold"][:10]:
+            t = f"{r['name'] or 'Unnamed heat source'} ({r['place']}) last glowed {r['last_seen']}, after glowing on {r['usual_share']:.0%} of days"
+            out.append({"evidence": self.add("observation", "plant_heat", t, time=r["last_seen"], lat=r["lat"], lon=r["lon"]), "text": t})
+        return {"country": d["country"], "archive_until": d["until"], "counts": d["counts"], "cold": out, "note": d["note"]}
+
+    def t_shipping_ripple(self, kind: str | None = None) -> dict:
+        from .ripple import assess
+
+        d = assess(kind or "all")
+        out = []
+        for r in d["off_normal"][:8]:
+            t = f"{r['strait']}: {r['now']:.0f} ships a day against {r['usual']:.0f} usual ({r['change']:+.0%}), for {r['weeks']} weeks"
+            out.append({"evidence": self.add("observation", "shipping_ripple", f"{t}, to {d['until']}", time=d["until"]), "text": t, "linked": r["linked"]})
+        return {"until": d["until"], "kind": d["kind"], "off_normal": out, "links": d["links"][:12], "caution": "Links are past habits, not proof of cause."}
+
+    def t_market_odds(self, topic: str | None = None) -> dict:
+        from . import odds
+
+        h = self._hub()
+        if not h.db.get("odds"):
+            odds.update(h)
+        b = odds.board(h, 400)
+        want = set(words(topic)) if topic else set()
+        pool = {q["id"]: q for q in b["jumps"] + b["questions"]}.values()
+        rows = [q for q in pool if want & set(words(f"{q['question']} {q['place']}"))] if want else b["jumps"] + b["questions"][:8]
+        out = []
+        for q in rows[:10]:
+            t = f"{q['by']}: {q['question']} {q['p']:.0%}" + (f" ({q['day_move']:+.0%} since yesterday)" if abs(q["day_move"]) >= 0.02 else "")
+            out.append({"evidence": self.add("reference", "market_odds", t, lat=q["lat"], lon=q["lon"], links={"market": q["url"]}), "text": t, "closes": q["ends"]})
+        return {"questions": out, "caution": "Crowd opinion. Use it beside evidence, never as evidence that something happened."}
+
+    def t_world_as_known(self, time: str, topic: str | None = None) -> dict:
+        from ..models import parse_dt
+
+        t = parse_dt(time).timestamp()
+        box = self._hub().box
+        rows = sorted(box.as_of(t, t - 48 * 3600, "situation"), key=lambda e: -e["data"]["severity"] * e["data"]["confidence"])
+        if topic:
+            want = set(words(topic))
+            rows = [e for e in rows if want & set(words(f"{e['data']['title']} {e['data']['place']} {e['data']['country']}"))]
+        out = []
+        for e in rows[:8]:
+            d = e["data"]
+            s = f"Known by then: {d['title']} ({d['place']}), confidence {d['confidence']:.0%}"
+            out.append({"evidence": self.add("observation", "world_as_known", s, time=time, lat=d["lat"], lon=d["lon"]), "text": s})
+        return {"as_of": time, "situations": out, "record_starts_ms": box.head()["from_ms"]}

@@ -66,8 +66,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tg:hover { color: var(--text); } .tg.on { color: var(--hi); background: rgba(255,255,255,.07); }
 
 /* ---------------------------------------------------------------- dock + sheet */
-#dock { position: fixed; left: 16px; width: 124px; top: 66px; z-index: 10; display: flex; flex-direction: column; gap: 2px; padding: 5px; }
-#dock button { border: 0; background: none; color: var(--muted); font: 500 10px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; padding: 10px 10px; border-radius: 7px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 9px; }
+#dock { position: fixed; left: 16px; width: 124px; top: 66px; z-index: 10; display: flex; flex-direction: column; gap: 2px; padding: 5px; max-height: calc(100vh - 82px); overflow-y: auto; scrollbar-width: none; }
+#dock button { border: 0; background: none; color: var(--muted); font: 500 10px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; padding: 9px 10px; border-radius: 7px; cursor: pointer; text-align: left; display: flex; align-items: center; gap: 9px; }
 #dock button i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .0; }
 #dock button:hover { color: var(--text); }
 #dock button.on { color: var(--hi); background: rgba(255,255,255,.06); } #dock button.on i { opacity: 1; }
@@ -269,6 +269,10 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
   <button data-mode="dark"><i></i>Dark ships</button>
   <button data-mode="blast"><i></i>Damage</button>
   <button data-mode="clip"><i></i>Clip check</button>
+  <button data-mode="boom"><i></i>Shockwave</button>
+  <button data-mode="econ"><i></i>Economy</button>
+  <button data-mode="odds"><i></i>Odds</button>
+  <button data-mode="rewind"><i></i>Rewind</button>
   <div class="sepr"></div>
   <button data-mode="imagery"><i></i>Imagery</button>
   <button data-mode="change"><i></i>Change</button>
@@ -422,6 +426,41 @@ input[type=range] { width: 100%; accent-color: #fff; height: 16px; }
       <div class="status" id="ostatus"></div>
     </div>
     <div class="scroll" id="objlist"></div>
+  </section>
+
+  <!-- SHOCKWAVE -->
+  <section class="mode" data-mode="boom">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Shockwave</h2><p>Hears large explosions through public earthquake sensors, day or night, reported or not.</p></div>
+    <div class="sec">
+      <div class="row"><div><label class="l cap" for="hwhere">Around here</label><input id="hwhere" class="in" placeholder="click the map, or lat,lon"></div><div><label class="l cap" for="hwhen">Around this time, UTC</label><input id="hwhen" class="in" type="datetime-local"></div></div>
+      <div class="seg" id="hmin" style="margin-top:10px"><button data-v="10" class="on">± 10 min</button><button data-v="30">± 30 min</button><button data-v="60">± 1 hour</button></div>
+      <button class="btn pri full" id="hgo">Listen</button>
+      <div class="chips" id="hknown" style="margin-top:10px"></div>
+    </div>
+    <div class="scroll" id="boomlist"></div>
+  </section>
+
+  <!-- ECONOMY -->
+  <section class="mode" data-mode="econ">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Economy</h2><p id="esub">Ships through the world's straits, against each one's own past year.</p></div>
+    <div class="sec">
+      <div class="seg" id="ekind"><button data-v="all" class="on">All ships</button><button data-v="tankers">Tankers</button><button data-v="containers">Containers</button><button data-v="plants">Plants</button></div>
+      <div class="row" id="eplant" style="display:none;margin-top:10px"><input id="ecountry" class="in" placeholder="Country, e.g. Czechia" aria-label="Country"><button class="btn pri" id="ego" style="flex:0 0 auto">Check plants</button></div>
+    </div>
+    <div class="scroll" id="econlist"></div>
+  </section>
+
+  <!-- ODDS -->
+  <section class="mode" data-mode="odds">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Odds</h2><p id="osub">What prediction markets say about the world, and what Oracle says without looking.</p></div>
+    <div class="scroll" id="oddslist"></div>
+  </section>
+
+  <!-- REWIND -->
+  <section class="mode" data-mode="rewind">
+    <div class="hd"><button class="x" data-close aria-label="Hide panel">×</button><h2>Rewind</h2><p>The world as Oracle knew it at a moment, with nothing it learned later.</p></div>
+    <div class="sec"><input id="rwt" type="range" min="0" max="1000" value="1000" aria-label="Moment"><div class="status" id="rwstat"></div><button class="btn full" id="rwcheck">Check the record for tampering</button></div>
+    <div class="scroll" id="rwlist"></div>
   </section>
 
   <!-- TRACKS -->
@@ -1398,5 +1437,6 @@ loadStats();
 <script src="/static/live.js"></script>
 <script src="/static/war.js"></script>
 <script src="/static/intel.js"></script>
+<script src="/static/frontier.js"></script>
 </body>
 </html>

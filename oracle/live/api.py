@@ -429,6 +429,88 @@ def night_now() -> dict:
     return {"job": jobs.submit("night", h.run_shift)}
 
 
+# ------------------------------------------------------------------ shockwave, pulse, ripple, odds, black box
+
+
+class ListenBody(BaseModel):
+    lat: float = Field(ge=-85, le=85)
+    lon: float = Field(ge=-180, le=180)
+    time: datetime
+    minutes: float = Field(10, ge=1, le=90)
+    search_km: float = Field(60, ge=10, le=150)
+
+
+@router.post("/listen")
+def listen_for_blast(body: ListenBody) -> dict:
+    """Did seismometers feel a sudden shock near here around this time? Where, when, how strong?"""
+    from ..shockwave import listen
+
+    t = body.time if body.time.tzinfo else body.time.replace(tzinfo=timezone.utc)
+    if t > datetime.now(timezone.utc):
+        raise HTTPException(400, "that time hasn't happened yet")
+    return {"job": jobs.submit("listen", lambda: listen(body.lat, body.lon, t, body.minutes, body.search_km).to_dict())}
+
+
+class PulseBody(BaseModel):
+    country: str = Field(min_length=2, max_length=60, pattern=r"^[A-Za-z _'().-]+$")
+    years: int = Field(5, ge=2, le=8)
+
+
+@router.post("/pulse")
+def pulse_country(body: PulseBody) -> dict:
+    """Every steady industrial heat source in a country: running, or gone cold and since when."""
+    from ..pulse import assess
+
+    return {"job": jobs.submit("pulse", lambda: assess(body.country, body.years))}
+
+
+@router.get("/ripple")
+def ripple_now(kind: str = Query("all", pattern="^(all|tankers|containers)$")) -> dict:
+    """Straits running far from their own normal, and which others have moved with them."""
+    from . import ripple
+
+    return _fresh(f"ripple:{kind}", 3600, lambda: ripple.assess(kind))
+
+
+@router.get("/odds")
+def odds_board() -> dict:
+    from . import odds
+
+    return odds.board(hub())
+
+
+@router.post("/odds/{qid}")
+def odds_forecast(qid: str) -> dict:
+    """Oracle's own probability, made without seeing the market's, then sealed next to it."""
+    from . import odds
+
+    h = hub()
+    q = next((q for q in (h.db.get("odds") or {}).get("questions", []) if q["id"] == qid), None)
+    if q is None:
+        raise HTTPException(404, "that question isn't on the board")
+    if not 0.02 < q["p"] < 0.98:
+        raise HTTPException(409, "that question is as good as settled; a forecast now would prove nothing")
+    return {"job": jobs.submit("odds", odds.forecast, h, q)}
+
+
+@router.get("/blackbox")
+def blackbox_state(check: bool = False) -> dict:
+    box = hub().box
+    return box.head() | ({"check": box.verify()} if check else {})
+
+
+@router.get("/blackbox/at")
+def blackbox_at(t: datetime, hours: float = Query(48, gt=0, le=720), limit: int = Query(300, ge=1, le=2000)) -> dict:
+    """The world as Oracle knew it at a moment: nothing that arrived later, nothing revised later."""
+    when = (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).timestamp()
+    box = hub().box
+    sits = box.as_of(when, when - hours * 3600, "situation")
+    sigs = box.as_of(when, when - hours * 3600, "signal")
+    strip = lambda e: {**e["data"], "ref": e["ref"], "rev": e["rev"], "known_ms": e["known_ms"], "event_ms": e["event_ms"]}  # noqa: E731
+    sits.sort(key=lambda e: -(e["data"]["severity"] * e["data"]["confidence"]))
+    return {**box.head(), "at": when, "situations": [strip(e) for e in sits[:limit]], "signals": len(sigs)}
+
+
 # ------------------------------------------------------------------ harbours
 
 

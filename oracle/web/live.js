@@ -494,7 +494,7 @@ $("#tour").onclick = () => {
 };
 
 // ------------------------------------------------------------------ hooks into the shell
-const LIVE_MODES = ["world", "fleet", "watch", "ask", "brief", "trip", "dark", "blast", "clip"];
+const LIVE_MODES = ["world", "fleet", "watch", "ask", "brief", "trip", "dark", "blast", "clip", "boom", "econ", "odds", "rewind"];
 const oldMode = setMode;
 setMode = function (m, toggle = false) { oldMode(m, toggle); document.body.classList.toggle("world", m === "world"); document.body.classList.toggle("live", LIVE_MODES.includes(m)); if (m === "world") renderWorld(); if (m === "fleet") renderFleet(); if (m === "watch") { renderZones(); loadZones(); } if (toggle || m !== "world") L.halt?.(); };
 map.on("click", (e) => { if (e.originalEvent._h) return; if (["world", "watch", "fleet", "brief", "trip", "dark"].includes(S.mode) && !L.eyes && !L.film) { const p = e.lngLat.wrap(); openPoint(p.lat, p.lng); } });

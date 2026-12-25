@@ -13,10 +13,12 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from ..gazetteer import distance_km, near
 from ..http import log
 from . import feeds, fleet, fusion, movers, watch, waters
+from .blackbox import BlackBox
 from .db import LiveDB, days_ago
 from .model import LAYERS, Signal, now
 
@@ -64,6 +66,7 @@ class Feed:
 class Hub:
     def __init__(self, db: LiveDB | None = None, cue: bool | None = None) -> None:
         self.db = db or LiveDB()
+        self.box = BlackBox(os.environ.get("ORACLE_BLACKBOX") or Path(self.db.path).with_name("blackbox.db"))
         self.signals: dict[str, Signal] = {}
         self.situations: list[fusion.Situation] = []
         self.sit_at: float = 0.0
@@ -103,6 +106,7 @@ class Hub:
             Feed("launches", 3600, s(feeds.launches), "Rocket launches"),
             Feed("swpc", 900, s(feeds.swpc), "Space weather"),
             Feed("squawk", 90, self._squawk, "Aircraft emergencies"),
+            Feed("odds", 1800, self._odds, "Prediction markets", optional=True),
             Feed("sky", 900, self._sky, "All air traffic", optional=True),
         ]
         if os.environ.get("AISSTREAM_API_KEY"):
@@ -119,12 +123,25 @@ class Hub:
     def ingest(self, sigs: list[Signal]) -> int:
         if sigs:
             changed = self.db.add(sigs)
+            self._seal(lambda: self.box.add_signals(sigs))
             with self.lock:
                 for x in sigs:
                     self.signals[x.id] = x
             if changed:
                 self.dirty.set()
         return len(sigs)
+
+    def _seal(self, write: Callable[[], object]) -> None:
+        """Write to the black box; a full disk there must not blind the live picture."""
+        try:
+            write()
+        except Exception as exc:  # noqa: BLE001
+            log(f"  black box: {type(exc).__name__}: {exc}")
+
+    def _odds(self) -> int:
+        from . import odds
+
+        return odds.update(self)
 
     def _gdelt(self) -> int:
         # First run (or after a break): fill in what was missed, up to two days.
@@ -213,6 +230,7 @@ class Hub:
             s.imagery = looks.get(s.id) or next(iter(self.db.looks(s.id)), None)
         with self.lock:
             self.situations, self.sit_at = new, time.time()
+        self._seal(lambda: self.box.add((f"situation:{s.id}", f"situation.{s.layer}", "fusion", s.last.timestamp(), sealed(s)) for s in new[:60]))
         try:
             self.orbits = self._orbits()
             watch.check(self)
@@ -371,6 +389,7 @@ class Hub:
                 if time.time() - trip_at > 6 * 3600:
                     trip_at = time.time()
                     tripwire.refresh()
+                    self._seal(lambda: self.box.add(tripwire.to_seal(tripwire.assess())))
                 key = waters.due(self.db)
                 if key:
                     waters.hunt_water(self.db, key)
@@ -463,6 +482,13 @@ class Hub:
                 pass
         self.fuse()
         return self
+
+
+def sealed(s: fusion.Situation) -> dict:
+    """What goes in the black box: coarse numbers, so only a real change makes a new entry."""
+    return {"title": s.title, "layer": s.layer, "lat": round(s.lat, 2), "lon": round(s.lon, 2), "place": s.place, "country": s.country,
+            "first": s.first.isoformat(timespec="minutes"), "severity": round(s.severity, 1), "confidence": round(s.confidence, 1),
+            "outlets": s.outlets, "sensors": len(s.sensors), "toll": s.toll}  # fmt: skip
 
 
 def brief(s: fusion.Situation) -> dict:

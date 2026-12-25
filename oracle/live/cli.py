@@ -199,7 +199,150 @@ def cmd_night(a: argparse.Namespace) -> None:
     print((b["prose"] + "\n\n" if b["prose"] else "") + b["text"])
 
 
+def cmd_listen(a: argparse.Namespace) -> None:
+    from ..models import parse_dt
+    from ..shockwave import listen
+
+    lat, lon, label = _place(a.where)
+    print(f"listening around {label} ...", file=sys.stderr)
+    h = listen(lat, lon, parse_dt(a.when), a.minutes, a.search)
+    print(h.sentence())
+    for s in h.heard_by[: a.limit]:
+        print(f"  {s['station']:<10} {s['km']:>4} km  {'P ' if s['p'] else '  '}{'S' if s['s'] else ''}")
+
+
+def cmd_pulse(a: argparse.Namespace) -> None:
+    from ..pulse import assess
+
+    try:
+        d = assess(a.country, a.years)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    print(f"{d['country']}: {d['counts'].get('cold', 0)} cold, {d['counts'].get('running', 0)} running, {d['counts'].get('unreadable', 0)} too faint to judge")
+    for r in d["sites"]:
+        if r["state"] == "unreadable" or (r["state"] == "running" and not a.all):
+            continue
+        beat = "".join(" .:-=+*#%@"[min(int(v / 3.1), 9)] for v in r["beat"])
+        print(f"  {r['state']:<8}{r.get('last_seen', ''):<12}{r['lat']:>8.3f},{r['lon']:>8.3f}  {beat}  {r['name'] or r['place']}")
+    print(d["note"])
+
+
+def cmd_ripple(a: argparse.Namespace) -> None:
+    from .ripple import assess
+
+    d = assess(a.kind)
+    print(f"Ships through the world's straits, {a.kind}, to {d['until']} ({d['source']})")
+    for r in d["off_normal"]:
+        print(f"  {r['strait']:<24}{r['change']:>+6.0%}  {r['now']:.0f} a day against {r['usual']:.0f} usual, for {r['weeks']} weeks")
+    if not d["off_normal"]:
+        print("  nothing far from normal")
+    print("Moved together before, beyond chance:")
+    for x in d["links"]:
+        print(f"  {x['from']} / {x['to']}: {x['r']:+.2f}" + (f", {x['lag_weeks']} weeks later" if x["lag_weeks"] else ""))
+
+
+def cmd_odds(a: argparse.Namespace) -> None:
+    from . import odds
+    from .hub import Hub
+
+    h = Hub(cue=False)
+    try:
+        odds.update(h)
+        if a.forecast:
+            q = next((q for q in h.db.get("odds")["questions"] if q["id"] == a.forecast), None)
+            if q is None:
+                sys.exit(f"{a.forecast} isn't on the board")
+            h.once(timeout=55)
+            try:
+                f = odds.forecast(h, q)
+            except (RuntimeError, ValueError) as exc:
+                sys.exit(str(exc))
+            print(f"{f['question']}\n  Oracle {f['oracle']:.0%}, market {f['market']:.0%}\n  {f['why']}")
+            return
+        b = odds.board(h, a.limit)
+    finally:
+        h.stop()
+    if b["jumps"]:
+        print("Moved most since yesterday")
+        for q in b["jumps"]:
+            print(f"  {q['day_move']:>+5.0%} to {q['p']:>4.0%}  {q['question']}")
+        print()
+    for q in b["questions"]:
+        o = f"{q['oracle']['oracle']:>4.0%}" if q["oracle"] else "   -"
+        print(f"  market {q['p']:>4.0%}  oracle {o}  {q['id']:<14} {q['question']}")
+    s = b["score"]
+    print(f"\nScored so far: {s['closed']} closed questions, {s['open']} waiting. " + (f"Brier: Oracle {s['oracle']}, market {s['market']}." if s["enough"] else f"No verdict before {s['need']}."))
+
+
+def cmd_blackbox(a: argparse.Namespace) -> None:
+    from ..models import parse_dt
+    from .blackbox import BlackBox
+    from .db import LiveDB
+
+    db = LiveDB()
+    box = BlackBox(Path(db.path).with_name("blackbox.db"))
+    db.close()
+    try:
+        if a.do == "verify":
+            v = box.verify()
+            print(f"{v['checked']} entries, chain intact, head {v['head']}" if v["ok"] else f"BROKEN at entry {v['broken_at']}: something before or at it was changed")
+            sys.exit(0 if v["ok"] else 1)
+        if a.do == "export":
+            r = box.export(a.arg or "oracle-events.jsonl", a.after, a.kind)
+            print(f"{r['written']} events to {r['file']}; next time use --after {r['next_after']}")
+        elif a.do == "at":
+            if not a.arg:
+                sys.exit("give the moment, e.g. oracle blackbox at 2026-12-24T18:00Z")
+            t = parse_dt(a.arg).timestamp()
+            rows = box.as_of(t, t - 48 * 3600, "situation")
+            for e in sorted(rows, key=lambda e: -e["data"]["severity"] * e["data"]["confidence"])[:20]:
+                print(f"  {e['data']['confidence']:.0%}  {e['data']['title']}  ({e['data']['place']})")
+            if not rows:
+                print("Oracle had recorded nothing by then.")
+        elif a.do == "anchor":
+            try:
+                r = box.anchor()
+            except RuntimeError as exc:
+                sys.exit(str(exc))
+            print(f"entry {r['entries']} witnessed by {r['by']}\nkeep both files: {r['file']} and {r['proof']}")
+        else:
+            h = box.head()
+            print(f"{h['entries']} entries, head {h['head']}, in {box.path}")
+    finally:
+        box.close()
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("listen", help="did seismometers feel an explosion near here around this time?")
+    sp.add_argument("where", help="lat,lon or a place")
+    sp.add_argument("when", help="roughly when, UTC, e.g. 2020-08-04T15:05Z")
+    sp.add_argument("--minutes", type=float, default=10, help="search this long either side (default 10)")
+    sp.add_argument("--search", type=float, default=60, help="km around the place (default 60)")
+    sp.add_argument("-n", "--limit", type=int, default=12)
+    sp.set_defaults(fn=cmd_listen)
+
+    sp = sub.add_parser("pulse", help="which plants in a country went cold, seen by their heat from orbit")
+    sp.add_argument("country")
+    sp.add_argument("--years", type=int, default=5)
+    sp.add_argument("--all", action="store_true", help="list the running ones too")
+    sp.set_defaults(fn=cmd_pulse)
+
+    sp = sub.add_parser("ripple", help="straits far from their normal traffic, and which others move with them")
+    sp.add_argument("kind", nargs="?", default="all", choices=["all", "tankers", "containers"])
+    sp.set_defaults(fn=cmd_ripple)
+
+    sp = sub.add_parser("odds", help="prediction markets on world events beside Oracle's own sealed forecasts")
+    sp.add_argument("--forecast", metavar="ID", help="have Oracle forecast this question now (needs a language model)")
+    sp.add_argument("-n", "--limit", type=int, default=25)
+    sp.set_defaults(fn=cmd_odds)
+
+    sp = sub.add_parser("blackbox", help="the tamper-evident record of what Oracle knew and when")
+    sp.add_argument("do", nargs="?", default="status", choices=["status", "verify", "at", "export", "anchor"])
+    sp.add_argument("arg", nargs="?", help="at: a moment. export: the file to write")
+    sp.add_argument("--after", type=int, default=0, help="export: only entries after this number")
+    sp.add_argument("--kind", default="", help="export: only this kind, e.g. signal.quake, forecast")
+    sp.set_defaults(fn=cmd_blackbox)
+
     sp = sub.add_parser("tripwire", help="how deadly will the next two weeks be, in 29 hotspots, and what is off normal")
     sp.add_argument("-n", "--limit", type=int, default=29)
     sp.add_argument("--offline", action="store_true", help="use the history already on disk")

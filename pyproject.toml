@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oracle-osint"
-version = "0.6.0"
+version = "0.7.0"
 description = "Free satellite OSINT: imagery search, foundation-model search, detection, change, tracking, super-resolution, aircraft in flight, and an evidence-citing investigation agent"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -203,8 +203,9 @@ def investigate(
         if BOUNDARY.search(inv.question):
             inv.engine, inv.status, inv.answer = "boundary", "declined", BOUNDARY_ANSWER
         elif use_llm is False:
-            _scan(inv, on_step)
-            _playbook(inv, on_step)
+            if not _specialist(inv, on_step):
+                _scan(inv, on_step)
+                _playbook(inv, on_step)
         else:
             _scan(inv, on_step)
             try:
@@ -213,7 +214,8 @@ def investigate(
                 if use_llm:
                     raise RuntimeError(str(exc)) from None
                 _step(inv, on_step, "note", summary=f"LLM unavailable ({exc}); running the offline playbook")
-                _playbook(inv, on_step)
+                if not _specialist(inv, on_step):
+                    _playbook(inv, on_step)
         if inv.status == "running":
             inv.status = "done"
     except Exception as exc:  # noqa: BLE001 - recorded on the investigation
@@ -728,6 +730,80 @@ def intents(q: str) -> set[str]:
 
 
 LIVE_NAMES = {"world_now", "situation", "news_search", "find_warships", "watch_harbor", "aircraft_now", "sharpest_look"}
+
+
+_BLAST = re.compile(r"explo|blast|detonat|blew up|\bboom\b", re.I)
+_MONTHS = "january february march april may june july august september october november december".split()
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_CLOCK = re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
+_DATES = (
+    re.compile(r"\b(?P<y>\d{4})-(?P<m>\d\d)-(?P<d>\d\d)T?"),
+    re.compile(rf"\b(?P<d>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<mon>{_MON}),?\s+(?P<y>\d{{4}})", re.I),
+    re.compile(rf"\b(?P<mon>{_MON})\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y>\d{{4}})", re.I),
+)
+
+
+def moment(q: str) -> tuple[datetime | None, bool, str]:
+    """(UTC time, was a clock time given, the question without its date) from plain words."""
+    for rx in _DATES:
+        m = rx.search(q)
+        if not m:
+            continue
+        g = m.groupdict()
+        mon = int(g["m"]) if g.get("m") else next(i for i, n in enumerate(_MONTHS, 1) if n[:3] == g["mon"][:3].lower())
+        rest = q[: m.start()] + " " + q[m.end() :]
+        c = _CLOCK.search(rest)
+        try:
+            t = datetime(int(g["y"]), mon, int(g["d"]), *(map(int, c.groups()) if c else ()), tzinfo=timezone.utc)
+        except ValueError:
+            return None, False, q
+        return t, bool(c), rest
+    return None, False, q
+
+
+def _specialist(inv: Investigation, on_step) -> bool:
+    """Questions one instrument answers outright. True if it did, with the answer written."""
+    q, call = inv.question, None
+    t, clock, rest = moment(q)
+    if _BLAST.search(q) and t and (place := extract_place(rest)):
+        if not clock:
+            inv.engine = "playbook"
+            inv.answer = (
+                f"To listen for an explosion at {place} on {t:%d %B %Y} I need the time of day in UTC, to within an hour. "
+                "Ask again with it, for example \"around 15:05\"."
+            )
+            return True
+        call = ("listen_for_blast", {"where": place, "time": t.isoformat()})
+    elif re.search(r"steel|smelter|blast furnace|\bplants?\b.*(cold|clos|shut|running)", q, re.I) and (place := extract_place(rest)):
+        call = ("plant_heat", {"country": place})
+    elif re.search(r"\b(shipping|straits?|chokepoints?|canal)\b", q, re.I) and re.search(
+        r"disrupt|normal|slow|traffic|down|drop|\bfew(er)?\b|divert|rerout|ripple", q, re.I
+    ):
+        kind = next((k for k in ("tanker", "container") if k in q.lower()), None)
+        call = ("shipping_ripple", {"kind": kind + "s"} if kind else {})
+    elif re.search(r"\bodds\b|prediction market|polymarket|manifold", q, re.I):
+        call = ("market_odds", {"topic": q})
+    if not call:
+        return False
+    inv.engine = "playbook"
+    r, err = _run_tool(inv, on_step, *call)
+    if err:
+        if call[0] == "plant_heat":
+            return False  # the place named wasn't a country; let the general playbook try
+        inv.answer = f"**Bottom line**\n- That instrument gave no answer: {err}"
+        return True
+    ev = [e for e in inv.toolbox.evidence.values() if e.tool == call[0]]
+    none = {
+        "plant_heat": f"No plant in {r.get('country')} bright enough to judge has gone cold.",
+        "shipping_ripple": "No strait is far from its own normal.",
+        "market_odds": "No open market matches that.",
+    }
+    out = ["**Bottom line**"] + ([f"- {e.summary} [{e.id}]" for e in ev[:10]] or [f"- {none.get(call[0], 'Nothing found.')}"])
+    gaps = [r[k] for k in ("note", "caution") if r.get(k)]
+    if call[0] == "listen_for_blast":
+        gaps.append("Only big blasts carry far enough: shells and drones are too small. A listed magnitude beats this one.")
+    inv.answer = "\n".join(out + ["", "**Confidence and gaps**"] + [f"- {g}" for g in gaps])
+    return True
 
 
 def _playbook(inv: Investigation, on_step) -> None:

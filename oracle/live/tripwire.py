@@ -384,3 +384,13 @@ def sentence(r: dict) -> str:
     if r["unusual"]:
         t += ". Off its normal: " + "; ".join(o["text"] for o in r["unusual"][:3])
     return t + "."
+
+
+def to_seal(a: dict) -> list[tuple[str, str, str, float, dict]]:
+    """Today's forecasts for the black box: one entry per place and day, made before the outcome."""
+    t = datetime.fromisoformat(a["until"]).replace(tzinfo=timezone.utc).timestamp()
+    return [
+        (f"tripwire:{r['key']}:{a['until']}", "forecast.tripwire", "tripwire", t,
+         {"place": r["name"], "from": a["until"], "days": a["horizon_days"], **{k: round(r[k], 4) for k in ("p25", "p100", "p400")}})
+        for r in a["hotspots"]
+    ]  # fmt: skip
