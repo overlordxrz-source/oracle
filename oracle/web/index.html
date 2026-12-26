@@ -681,6 +681,7 @@ map.on("load", () => {
   renderAsk();
 });
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+const lookbackDays = () => (S.days ? S.days : 3650); // "All" in the Imagery window means all of it, not 60 days
 function viewBbox() { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((v) => v.toFixed(5)).join(","); }
 const boxGeom = (b) => ({ type: "Polygon", coordinates: [[[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]], [b[0], b[1]]]] });
 
@@ -954,7 +955,7 @@ function viewScene(i, keepPrev = false) {
   if (map.getSource("scene")) map.removeSource("scene");
   const lat = S.aoi ? (S.aoi[1] + S.aoi[3]) / 2 : (s.bbox[1] + s.bbox[3]) / 2;
   const tiles = s.render.kind === "xyz" ? [s.render.hrefs[0]] : [`${location.origin}/api/tiles/{z}/{x}/{y}.png?spec=${s.spec}`];
-  const src = { type: "raster", tiles, tileSize: 256, maxzoom: s.render.kind === "xyz" ? 19 : nativeZoom(s.gsd, lat), attribution: esc(s.attribution) };
+  const src = { type: "raster", tiles, tileSize: 256, maxzoom: s.render.kind === "xyz" ? (s.extra.max_zoom || 19) : nativeZoom(s.gsd, lat), attribution: esc(s.attribution) };
   if (s.render.kind !== "xyz") src.bounds = s.bbox;
   map.addSource("scene", src);
   map.addLayer({ id: "scene", type: "raster", source: "scene", paint: { "raster-opacity": +$("#opacity").value, "raster-fade-duration": 0 } }, "aoi");
@@ -995,7 +996,7 @@ async function detectScene(s) {
 }
 
 // ------------------------------------------------------------------ timeline
-const SRC_ORDER = ["wayback", "maxar", "umbra", "capella", "naip", "sentinel-2", "sentinel-1", "landsat"];
+const SRC_ORDER = ["cems", "ortho-nl", "ortho-ch", "ortho-fr", "ortho-es", "ortho-at", "ortho-jp", "wayback", "maxar", "umbra", "capella", "naip", "sentinel-2", "sentinel-1", "landsat"];
 function renderTimeline() {
   const el = $("#timeline");
   if (!S.scenes.length || S.mode !== "imagery") { el.style.display = "none"; return; }
@@ -1219,8 +1220,9 @@ async function refreshObjects() {
   if (!map.getSource("objects")) return;
   if (map.getZoom() < 4) { S.objects = FC(); applyObjects(); status("#ostatus", "Zoom in to load objects."); return; }
   try {
+    // Detections are tied to the image date, which is often older than the imagery-search window
+    // (NAIP is years old). Show every detection in view regardless of that window.
     const q = new URLSearchParams({ bbox: viewBbox(), limit: 40000 });
-    if (S.days) q.set("days", S.days);
     S.objects = await api("/api/objects?" + q);
     applyObjects();
   } catch (e) { status("#ostatus", esc(e.message), true); }
@@ -1238,7 +1240,7 @@ function applyObjects() {
   }
   map.getSource("objects")?.setData({ type: "FeatureCollection", features: feats });
   renderLegend(counts);
-  status("#ostatus", `${feats.length.toLocaleString()} objects in view${S.days ? ` · last ${S.days} days` : ""}`);
+  status("#ostatus", `${feats.length.toLocaleString()} objects in view`);
   if (S.mode === "objects") renderObjectList();
 }
 $("#minconf").oninput = (e) => { S.minconf = +e.target.value; $("#minconfv").textContent = S.minconf.toFixed(2); applyObjects(); };
@@ -1312,7 +1314,7 @@ $("#sitelist").onclick = async (e) => {
   const s = S.sites.find((x) => x.name === c.dataset.site), a = e.target.closest("[data-a]")?.dataset.a;
   if (a === "del") { if (!confirm(`Remove site “${s.name}”? Stored objects stay in the database.`)) return; await api(`/api/sites/${encodeURIComponent(s.name)}`, { method: "DELETE" }); return loadSites(); }
   if (a === "process") {
-    try { const { job } = await api(`/api/sites/${encodeURIComponent(s.name)}/process?lookback_days=${S.days || 60}`, { method: "POST" }); const r = await waitJob(job, `Sweeping ${s.name}`); toast(`${esc(s.name)} · +${r.new_scenes} images · +${r.new_observations} objects · ${r.new_events} new events`); refreshAll(); loadSites(); } catch (err) { toast(esc(err.message), true); }
+    try { const { job } = await api(`/api/sites/${encodeURIComponent(s.name)}/process?lookback_days=${lookbackDays()}`, { method: "POST" }); const r = await waitJob(job, `Sweeping ${s.name}`); toast(`${esc(s.name)} · +${r.new_scenes} images · +${r.new_observations} objects · ${r.new_events} new events`); refreshAll(); loadSites(); } catch (err) { toast(esc(err.message), true); }
     return;
   }
   if (a === "heat") return heatmap(s);
@@ -1353,7 +1355,7 @@ $("#addsite").onclick = async () => {
 $("#sweepall").onclick = async () => {
   $("#sweepall").disabled = true;
   try {
-    const { job } = await api("/api/sweep", { body: { lookback_days: S.days || 60, max_scenes: 6 } });
+    const { job } = await api("/api/sweep", { body: { lookback_days: lookbackDays(), max_scenes: 6 } });
     const res = await waitJob(job, "Sweeping all sites");
     const tot = res.reduce((a, r) => [a[0] + (r.new_scenes || 0), a[1] + (r.new_observations || 0), a[2] + (r.new_events || 0)], [0, 0, 0]);
     toast(`Sweep done · +${tot[0]} images · +${tot[1]} objects · ${tot[2]} new events`); refreshAll(); loadSites();

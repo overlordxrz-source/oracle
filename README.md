@@ -117,6 +117,8 @@ public at any price. Oracle combines every free archive and picks the best:
 | `naip` | **30-60 cm** aerial | continental US | every 2-3 years | public domain |
 | `capella` | **0.5-1 m** radar | ~2,300 collects worldwide | irregular, 2020+ | CC BY 4.0 |
 | `openaerialmap` | **3-50 cm** drone and aerial | scattered, often disasters | irregular | CC BY 4.0 (most) |
+| `cems` | **0.3-1.5 m** optical | worldwide disaster/crisis activation areas (Copernicus EMS Rapid Mapping: WorldView, Pléiades Neo, Legion, GeoEye, SkySat) | one-off pre/post-event collects | Copernicus EMS / EC reuse notice |
+| `ortho-fr`, `ortho-es`, `ortho-ch`, `ortho-at`, `ortho-nl`, `ortho-jp` | **8-50 cm** aerial | France, Spain, Switzerland, Austria, Netherlands, Japan (national orthophoto mosaics) | per national survey | open government licences, *view only* |
 | `sentinel-2` | 10 m optical | **everywhere**, land + coastal seas | **2-3 days**, 2015+ | Copernicus open |
 | `sentinel-1` | 10 m radar (through cloud, at night) | everywhere | 6-12 days, 2014+ | Copernicus open |
 | `landsat` | 30 m optical | everywhere | 8 days, 1982+ | public domain |

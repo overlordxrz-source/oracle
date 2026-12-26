@@ -23,6 +23,8 @@ ALLOWED_HOSTS = {
     "oin-hotosm-temp.s3.amazonaws.com",
     "oin-hotosm.s3.us-east-1.amazonaws.com",
     "oin-hotosm.s3.amazonaws.com",
+    "rapidmapping-viewer.s3.eu-west-1.amazonaws.com",
+    "rapidmapping-viewer.s3.amazonaws.com",
 }
 ALLOWED_SUFFIXES = (".blob.core.windows.net",)  # Planetary Computer storage accounts
 

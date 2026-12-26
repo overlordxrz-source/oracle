@@ -100,7 +100,7 @@ def _aoi(where: str | None, bbox: str | None, radius_km: float) -> AOI:
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
-    return (WEB / "index.html").read_text()
+    return (WEB / "index.html").read_text(encoding="utf-8")
 
 
 app.mount("/static", StaticFiles(directory=WEB), name="static")

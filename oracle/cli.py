@@ -87,7 +87,7 @@ def cmd_fetch(args) -> None:
     if args.scene:
         candidates = [s for s in candidates if s.id == args.scene]
     if not candidates:
-        sys.exit("no downloadable scenes matched (wayback is view-only: use `oracle serve`)")
+        sys.exit("no downloadable scenes matched (wayback and ortho-* are view-only: use `oracle serve`)")
     out = Path(args.out)
     done = 0
     for s in candidates:
@@ -275,7 +275,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("timelapse", help="animated GIF over time")
     where(sp), when(sp)
-    sp.add_argument("--source", default="sentinel-2", choices=[k for k in SOURCES if k != "wayback"])
+    downloadable = [k for k in SOURCES if k != "wayback" and not k.startswith("ortho-")]
+    sp.add_argument("--source", default="sentinel-2", choices=downloadable)
     sp.add_argument("--every", default="month", choices=("day", "week", "month", "quarter", "year"))
     sp.add_argument("--max-cloud", type=float, default=30)
     sp.add_argument("--max-pixels", type=int, default=1024)
