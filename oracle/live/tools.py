@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from ..gazetteer import distance_km, gazetteer
 from ..launch import PADS
+from ..models import Scene
 from .db import days_ago
 from .fusion import tokens as words
 
@@ -19,6 +21,18 @@ def _schema(props: dict, required: list[str]) -> dict:
 
 _S, _N = {"type": "string"}, {"type": "number"}
 LIVE_TOOLS: list[dict] = [
+    {
+        "name": "sweep_ships",
+        "description": "Every big ship (90 m and up) in open water off a whole country, sea or strait, from the newest clear Sentinel-2 pictures, with a close-up "
+        "of each. Use it for 'ships off Cuba'; use detect_ships for one port. Can't name ships or see through cloud. 30-80 s.",
+        "input_schema": _schema({"where": _S, "days": _N}, ["where"]),
+    },
+    {
+        "name": "flashpoint",
+        "description": "Is a strike or invasion about to happen to a country, or is it only talk? Sets what people say (prediction markets, headlines) against what "
+        "moves (warships, military aircraft, GPS interference, internet), with a verdict and what can't be seen. 10-25 s.",
+        "input_schema": _schema({"country": _S}, ["country"]),
+    },
     {
         "name": "world_now",
         "description": "What is happening right now: ranked, corroborated situations fused from newsrooms, GDELT, fires seen from orbit, "
@@ -60,8 +74,8 @@ LIVE_TOOLS: list[dict] = [
     {
         "name": "sharpest_look",
         "description": "The sharpest free picture of a point (2 cm to 1 m where it exists, dated) and YOLO's count of aircraft, ships, "
-        "vehicles and tanks on it. 5-60 s.",
-        "input_schema": _schema({"where": _S}, ["where"]),
+        "and tanks on it. Counting cars too (cars: true) is much slower. 5-60 s.",
+        "input_schema": _schema({"where": _S, "cars": {"type": "boolean"}}, ["where"]),
     },
     {
         "name": "tripwire",
@@ -138,8 +152,62 @@ LIVE_TOOLS: list[dict] = [
 ]
 
 
+# What YOLO's training labels are called in plain words.
+YOLO_NAMES = {"plane": "aircraft", "small vehicle": "car", "large vehicle": "truck", "storage tank": "tank"}
+
+
+def _flown_text(s: Scene) -> str:
+    return "date unknown" if s.date == "undated" else f"flown {s.date}"
+
+
+def _compass(deg: float) -> str:
+    return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[round(deg / 45) % 8]
+
+
+@dataclass
+class _Spot:
+    lat: float
+    lon: float
+    length_m: float
+
+
 class LiveTools:
     """Mixed into ``oracle.tools.Toolbox``."""
+
+    def _esri(self, w: dict, lat: float, lon: float, where: str) -> None:
+        when = str(w.get("captured") or w.get("date") or "undated")
+        credit = "Esri, Maxar/Vantor, Earthstar Geographics"
+        self.add("reference", "sharpest_look", f"{where}: Esri's view, {when}" + (f", {w['resolution']:g} m a pixel" if isinstance(w.get("resolution"), (int, float)) else ""), lat=lat, lon=lon, links={"tiles": w["tiles"]},
+                 data={"zoom": 19, "credit": credit, "date": when, "title": where})  # fmt: skip
+
+    def _street_view(self, lat: float, lon: float, where: str) -> Scene | None:
+        """The sharpest picture shown straight from its owner's map server. Returns the aerial photo, if there is one."""
+        from datetime import timedelta
+
+        from ..geo import AOI
+        from ..search import search
+        from ..sources import SOURCES
+        from .sharp import wayback
+
+        now = datetime.now(timezone.utc)
+        best = None
+        try:
+            r = search(AOI.from_point(lat, lon, 0.5), now - timedelta(days=30), now + timedelta(minutes=1), sources=[k for k in SOURCES if k.startswith("ortho")])
+            best = min(r.scenes, key=lambda s: s.gsd, default=None)
+        except Exception:  # noqa: BLE001 - an extra picture, never a reason to fail
+            pass
+        if best:
+            tiles, when, zoom, credit = best.render.hrefs[0], best.date, best.extra["max_zoom"], best.attribution
+            gsd = best.gsd
+        else:
+            w = wayback(lat, lon)
+            if not w or not w.get("tiles"):
+                return None
+            self._esri(w, lat, lon, where)
+            return None
+        self.add("reference", "sharpest_look", f"{where}: sharpest picture to look at, {when}" + (f", {gsd:g} m a pixel" if isinstance(gsd, (int, float)) else ""),
+                 lat=lat, lon=lon, links={"tiles": tiles}, data={"zoom": zoom, "credit": credit, "date": when, "title": where})  # fmt: skip
+        return best
 
     def _hub(self):
         from .hub import ready_hub
@@ -439,26 +507,169 @@ class LiveTools:
             "note": "Only aircraft that choose to broadcast, where volunteers have receivers. Absence means little.",
         }
 
-    def t_sharpest_look(self, where: str) -> dict:
-        from .sharp import dossier
+    def t_sweep_ships(self, where: str, days: float | None = None) -> dict:
+        from ..detect import hull_p
+        from ..geo import AOI
+        from ..imagery import NoData
+        from ..sweep import sweep
 
-        aoi = self._aoi(where, None, 1, 5)
-        lat, lon = aoi.center
-        d = dossier(lat, lon)
+        def label(d) -> str:
+            way = f", heading {_compass(d.course_deg)}" if d.course_deg is not None else ""
+            return f"ship, up to {d.length_m:.0f} m{way}" if d.underway else f"ship, {d.length_m:.0f} × {d.width_m:.0f} m"
+
+        def on(kind: str, x: dict) -> None:
+            if kind == "scan":
+                s = x["scene"]
+                self.store.add_scene(s)
+                w, so, e, n = s.bbox
+                f = self.frame(s, (so + n) / 2, (w + e) / 2, AOI(s.bbox).size_km()[1] * 1000, "scan", f"{len(x['spots'])} bright spots to check")
+                for la, lo, m in x["spots"]:
+                    self.box(f, _Spot(la, lo, m), "", None)
+                f["done"] = 1.0
+            elif kind == "ship":
+                d, s = x["hit"].ship, x["hit"].scene
+                f = self.frame(s, d.lat, d.lon, max(900, 2.2 * d.length_m), "close", "ship")
+                self.box(f, d, label(d), hull_p(d), d.heading_deg, d.course_deg)
+                f["done"] = 1.0
+
+        try:
+            r = sweep(where, days or 10, on)
+        except NoData as exc:
+            raise LookupError(str(exc)) from None
+        span = f"{min(s.datetime for s in r.scenes):%d %b} to {max(s.datetime for s in r.scenes):%d %b}" if r.scenes else "no usable picture"
+        head = f"{len(r.hits)} ship{'s' * (len(r.hits) != 1)} of 90 m or more in open water off {r.name}, on {len(r.scenes)} satellite pictures from {span}"
+        e0 = self.add("derived", "sweep_ships", head, data={"count": len(r.hits), "pictures": len(r.scenes)})
+        out = []
+        for h in r.hits[:24]:
+            d = h.ship
+            near = gazetteer().near(d.lat, d.lon)[0]
+            t = f"{label(d)}, {near}, {h.scene.datetime:%d %b %H:%M} UTC"
+            f = next((f for f in self.frames if f["kind"] == "close" and f["scene"] == h.scene.id and abs(f["lat"] - d.lat) < 1e-4 and abs(f["lon"] - d.lon) < 1e-4), None)
+            e = self.add("observation", "sweep_ships", t, time=h.scene.datetime.isoformat(), lat=d.lat, lon=d.lon, links={"chip": f["img"]} if f else {},
+                         data={"title": label(d), "near": near, "length_m": d.length_m, "width_m": d.width_m, "course_deg": d.course_deg, "confidence": hull_p(d), "frame": f and f["id"]})  # fmt: skip
+            out.append({"evidence": e, "text": t, "lat": round(d.lat, 4), "lon": round(d.lon, 4), "confidence": hull_p(d)})
+        gaps = ["Free pictures at 10 m a pixel can measure a ship but not name it, and they are hours to days old."]
+        if any(h.ship.underway for h in r.hits):
+            gaps.append("A moving ship is measured with part of its wake, so its real length is shorter.")
+        if r.cloudy:
+            gaps.append(f"{r.cloudy} of {r.tiles} map squares were too cloudy.")
+        if r.skipped or r.unchecked:
+            gaps.append(f"To stay quick, {r.skipped} squares, mostly open ocean, were left out, and {r.unchecked} fainter spots weren't checked, so there can be more ships.")
+        return {"evidence": e0, "ships": out, "gaps": gaps, "seconds": r.seconds}
+
+    def t_flashpoint(self, country: str) -> dict:
+        from .flashpoint import assess
+
+        d = assess(self._hub(), country)
+        q, talk, mv = d["talk"]["lead"], d["talk"], d["movement"]
+        e0 = self.add("derived", "flashpoint", f"{d['country']}: {d['verdict']}. {d['line']}", lat=d["lat"], lon=d["lon"], data={"verdict": d["verdict"]})
+        rows = []
+        for x in d["fighting"][:3]:
+            rows.append(self.add("report", "flashpoint", f"Fighting: {x['title']} ({x['outlets']} outlets)", time=x["last"], links={"source": x["url"]}))
+        if q:
+            t = f"{q['by']}: “{q['question']}” {q['p']:.0%}" + (f", {q['day_move'] * 100:+.0f} points in a day" if abs(q["day_move"]) >= 0.01 else "")
+            if r := talk["record"]:
+                t += f". Of {r['asked']} past questions priced {r['from']:.0%} to {min(r['to'], 1):.0%} six days before their deadline, {r['came_true']} came true"
+            rows.append(self.add("reference", "flashpoint", t, links={"market": q["url"]}))
+        rows += [self.add("report", "flashpoint", f"Reported: {x['title']} ({x['outlets']} outlet{'s' * (x['outlets'] != 1)})", time=x["last"], links={"source": x["url"]}) for x in mv["reported"][:4]]
+        rows += [self.add("report", "flashpoint", f"Talk: {x['title']} ({x['outlets']} outlet{'s' * (x['outlets'] != 1)})", time=x["last"], links={"source": x["url"]}) for x in talk["stories"][:3]]
+        for s in mv["ships"][:4]:
+            rows.append(self.add("report", "flashpoint", f"{s['name']} ({s['kind']}) last reported in the {s['where']}, {s['km']:,} km away, {s['age_days']} days ago"))
+        if not mv["ships"]:
+            rows.append(self.add("reference", "flashpoint", "No US carrier or big amphibious ship is reported at sea within 1,500 km"))
+        if a := mv["aircraft"]:
+            usual = f", usually about {a['usual']:.0f}" if a["usual"] is not None else ", and Oracle has no record yet of what is usual there"
+            rows.append(self.add("observation", "flashpoint", f"{a['military']} military aircraft among {a['all']} heard around {d['country']} now{usual}"))
+        if j := mv["jamming"]:
+            t = f"GPS trouble for {j['share']:.1%} of aircraft over it on {j['day']}, against {j['usual'] or 0:.1%} the week before"
+            rows.append(self.add("observation", "flashpoint", t if j["share"] >= 0.001 else f"No GPS interference over it on {j['day']}", time=j["day"]))
+        if n := mv["internet"]:
+            rows.append(self.add("observation", "flashpoint", f"Internet outages: {n['hours']:.0f} hours in the last three days" if n["hours"] else "No internet outage in the last three days"))
+        return {"evidence": e0, "verdict": d["verdict"], "line": d["line"], "facts": rows, "blind": d["blind"], "next_pictures": d["looks"], "country": d["country"], "cc": d["cc"]}
+
+    def t_sharpest_look(self, where: str, cars: bool = False) -> dict:
+        from collections import Counter
+
+        from ..berths import HARBORS, find_harbor
+        from ..geo import AOI
+        from ..imagery import NoData
+        from ..objdet import DetectorUnavailable, dedupe
+        from ..observations import OTHER
+        from . import aerial
+        from .sharp import NAMES, dossier
+
+        p = gazetteer().find(where)
+
+        port = HARBORS.get(where) or (find_harbor(where) if re.search(r"\b(naval|navy|port|harbou?r|base|shipyard)\b", where, re.I) else None)
+        if port:
+            lat, lon = port.lat, port.lon
+        elif p and p.kind in ("base", "city"):
+            lat, lon = p.lat, p.lon
+        else:
+            try:
+                lat, lon = self._aoi(where, None, 1, 5).center
+            except ValueError:
+                if not (p := gazetteer().locate(where)):
+                    raise
+                lat, lon = p.lat, p.lon  # "the old fort in Toulon": the town will do
+
+        raw: dict[int, tuple[dict, list]] = {}
+
+        def listen(f: dict):
+            seen = raw.setdefault(f["id"], (f, []))[1]
+
+            def on(new: list, share: float) -> None:
+                seen.extend(new)
+                for o in new:
+                    if o.cls != OTHER:
+                        self.box(f, o, YOLO_NAMES.get(o.attrs.get("label"), o.attrs.get("label") or o.cls), o.confidence, o.axis_deg)
+                f["done"] = round(max(f["done"], share), 2)
+
+            return on
+
+        def watch(scene, aoi):
+            self.store.add_scene(scene)
+            return listen(self.frame(scene, lat, lon, max(aoi.size_km()) * 1000, "yolo", "YOLO is looking", px=1280))
+
+        ortho = self._street_view(lat, lon, where)
+        d = dossier(lat, lon, watch=watch, cars=cars)
+        for f, seen in list(raw.values()):  # done: drop the doubles found in more than one pass
+            f["boxes"] = []
+            listen(f)(dedupe(list(seen)), 1.0)
+        text, counts = d["text"], (d.get("census") or {}).get("counts", {})
+        if not d.get("census") and ortho:
+            text = f"The sharpest free picture is {ortho.attribution}'s aerial photo, {_flown_text(ortho)}"
+            if ortho.source in aerial.OPEN:
+                aoi = AOI.from_point(lat, lon, 0.75)
+                f = self.frame(ortho, lat, lon, 1500, "yolo", "YOLO is looking")
+                f |= {"img": "", "tiles": ortho.render.hrefs[0], "max_zoom": ortho.extra.get("max_zoom", 18), "time": ortho.date}
+                self.frames[f["id"] - 1] = f
+                try:
+                    obs = aerial.look(ortho, aoi, listen(f))
+                    counts = dict(Counter(o.cls for o in obs).most_common())
+                    f["boxes"] = []
+                    listen(f)(obs, 1.0)
+                    n = ", ".join(f"{v} {NAMES.get(k, k)}" for k, v in counts.items())
+                    text += f". YOLO counts {n}" if n else ". YOLO finds no aircraft, ships or tanks on it"
+                except aerial.Blurred:
+                    f["done"] = 1.0
+                    text += ", but the mapping agency has pixelated this place on purpose, as France does with its military sites"
+                    if (wb := d.get("wayback")) and wb.get("tiles"):
+                        text += f". Esri's view, taken {wb.get('captured') or wb.get('date')}, is shown instead"
+                        self._esri(wb, lat, lon, where)
+                        for x in self.evidence.values():
+                            if x.links.get("tiles") == ortho.render.hrefs[0]:
+                                x.links = {}  # nothing to see in it
+                except (DetectorUnavailable, NoData, ValueError) as exc:
+                    f["done"] = 1.0
+                    text += f". YOLO couldn't run on it: {exc}"
+            text += "."
         img = f"/api/live/look/{d['census']['id']}/after" if d.get("census") else ""
-        e = self.add(
-            "observation" if d.get("census") else "reference",
-            "sharpest_look",
-            d["text"],
-            lat=lat,
-            lon=lon,
-            links={"image": img} if img else {},
-            data={"counts": (d.get("census") or {}).get("counts", {})},
-        )
+        e = self.add("observation" if counts else "reference", "sharpest_look", text, lat=lat, lon=lon, links={"image": img} if img else {}, data={"counts": counts})
         wb = d.get("wayback") or {}
         return {
             "evidence": e,
-            "text": d["text"],
+            "text": text,
             "difference_from_earlier": d.get("difference"),
             "esri_view": {k: wb.get(k) for k in ("captured", "resolution", "sensor")},
             "scenes": [{k: s[k] for k in ("source", "gsd", "date")} for s in d["shots"][:6]],

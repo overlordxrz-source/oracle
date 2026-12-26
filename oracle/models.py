@@ -56,7 +56,9 @@ class Scene:
 
     @property
     def date(self) -> str:
-        return self.datetime.strftime("%Y-%m-%d")
+        if self.extra.get("undated"):
+            return "undated"
+        return self.extra.get("survey") or self.datetime.strftime("%Y-%m-%d")
 
     def to_dict(self) -> dict[str, Any]:
         return {

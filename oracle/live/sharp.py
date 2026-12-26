@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import io
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -75,15 +76,17 @@ def pick(cands: list[dict]) -> dict | None:
     return min((c for c in usable if c["gsd"] <= 2 * best), key=lambda c: c["age_days"])
 
 
-def census(scene: Scene, lat: float, lon: float, radius_km: float = 0.75) -> dict:
-    """Run YOLO over a sharp scene and save the picture, plain and with boxes."""
+def census(scene: Scene, lat: float, lon: float, radius_km: float = 0.75, watch: Callable | None = None, cars: bool = True) -> dict:
+    """Run YOLO over a sharp scene and save the picture, plain and with boxes.
+
+    ``watch(scene, aoi)`` may return a listener that hears about boxes while YOLO works."""
     from ..imagery import Grid, colorize, read_render
     from ..objdet import DetectorUnavailable, detect_objects
 
     aoi = AOI.from_point(lat, lon, radius_km)
     err, obs = "", []
     try:
-        obs = detect_objects(scene, aoi, vehicles=scene.gsd <= 0.35 and radius_km <= 0.8)
+        obs = detect_objects(scene, aoi, vehicles=cars and scene.gsd <= 0.35 and radius_km <= 0.8, on=watch(scene, aoi) if watch else None)
     except DetectorUnavailable as exc:
         err = str(exc)
     grid = Grid.for_aoi(aoi, max(scene.gsd, 0.3), max_pixels=2400)
@@ -115,7 +118,7 @@ def census(scene: Scene, lat: float, lon: float, radius_km: float = 0.75) -> dic
     }  # fmt: skip
 
 
-def dossier(lat: float, lon: float, detect: bool = True, compare: bool = True) -> dict:
+def dossier(lat: float, lon: float, detect: bool = True, compare: bool = True, watch: Callable | None = None, cars: bool = True) -> dict:
     """Sharpest free look at a point: what exists, what it shows, and what changed between dates."""
     with ThreadPoolExecutor(2) as pool:
         fs, fw = pool.submit(shots, lat, lon), pool.submit(wayback, lat, lon)
@@ -129,7 +132,7 @@ def dossier(lat: float, lon: float, detect: bool = True, compare: bool = True) -
     a = None
     while detect and main is not None:  # a footprint can cover a point its pixels don't
         try:
-            a = census(main["scene"], lat, lon)
+            a = census(main["scene"], lat, lon, watch=watch, cars=cars)
             if a["seen"] > 0.35:
                 break
         except NoData:
@@ -149,7 +152,7 @@ def dossier(lat: float, lon: float, detect: bool = True, compare: bool = True) -
     other = [c for c in cands if c is not main and c["gsd"] <= 1.0 and abs(c["age_days"] - main["age_days"]) > 2]
     if compare and other and a["counts"]:
         try:
-            b = census(min(other, key=lambda c: abs(c["gsd"] - main["gsd"]))["scene"], lat, lon)
+            b = census(min(other, key=lambda c: abs(c["gsd"] - main["gsd"]))["scene"], lat, lon, cars=cars)
         except NoData:
             b = None
         if b and b["seen"] > 0.6 and a["seen"] > 0.6:
@@ -178,9 +181,9 @@ def describe(c: dict, age_days: int) -> str:
     head = f"{c['gsd']:.2f} m per pixel, {c['platform']}, {when}"
     if c["note"]:
         return f"{head}. Install the AI extra to count what's on it."
-    if not c["counts"]:
+    if not set(c["counts"]) - {"other"}:
         return f"{head}: YOLO finds no aircraft, ships, vehicles or tanks within {c['radius_km'] * 1000:.0f} m."
-    return f"{head}: YOLO counts " + ", ".join(f"{n} {NAMES.get(k, k)}" for k, n in c["counts"].items()) + "."
+    return f"{head}: YOLO counts " + ", ".join(f"{n} {NAMES.get(k, k)}" for k, n in c["counts"].items() if k != "other") + "."
 
 
 def png_of(rid: str) -> bytes | None:

@@ -2,18 +2,28 @@
 
 These are not satellite scenes: they are each country's official aerial survey
 mosaic, served as Web Mercator XYZ/WMTS tiles by the national mapping agency.
-There is no capture date or cloud score per request, so every layer appears as a
-single "current" scene (today's date) whenever the selected point is inside the
-country. The web console streams the tiles straight from the provider with
-attribution; Oracle does not download or cache them.
+Countries aren't rectangles, so one tile is asked for before a layer is offered: no
+picture there, no scene. France, Spain and Switzerland also say when a spot was flown,
+and that is the date shown. The others don't, and are marked undated, never "today".
+The web console streams the tiles straight from the provider with attribution;
+Oracle does not download or cache them.
 """
 
 from __future__ import annotations
 
+import functools
+import io
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from ..geo import AOI
+import httpx
+import numpy as np
+from PIL import Image
+
+from ..geo import AOI, lonlat_to_tile
+from ..http import client
 from ..models import Render, Scene
 from .base import SourceInfo
 
@@ -79,7 +89,7 @@ LAYERS: tuple[OrthoLayer, ...] = (
         gsd=0.1,
         boxes=((5.8, 45.7, 10.7, 47.95),),
         url="https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage-product/default/current/3857/{z}/{x}/{y}.jpeg",
-        max_zoom=21,
+        max_zoom=20,
         coverage="Switzerland",
         revisit="updated annually",
         license="swisstopo open data (view with attribution)",
@@ -131,6 +141,74 @@ LAYERS: tuple[OrthoLayer, ...] = (
 )
 
 
+# ---- when was this spot flown? ------------------------------------------------------------------
+
+
+def _flown_ch(c: httpx.Client, lat: float, lon: float) -> str | None:
+    r = c.get(
+        "https://api3.geo.admin.ch/rest/services/api/MapServer/identify",
+        params={"geometry": f"{lon},{lat}", "geometryType": "esriGeometryPoint", "sr": 4326, "tolerance": 0, "returnGeometry": "false", "f": "json",
+                "layers": "all:ch.swisstopo.images-swissimage-dop10.metadata"},
+    )  # fmt: skip
+    got = [x["attributes"].get("datenstand") for x in r.json().get("results") or []]
+    return max((str(x) for x in got if x), default=None)
+
+
+def _flown_fr(c: httpx.Client, lat: float, lon: float) -> str | None:
+    r = c.get(
+        "https://data.geopf.fr/wfs/ows",
+        params={"SERVICE": "WFS", "VERSION": "2.0.0", "REQUEST": "GetFeature", "OUTPUTFORMAT": "application/json", "COUNT": 5, "PROPERTYNAME": "date_vol",
+                "TYPENAMES": "ORTHOIMAGERY.ORTHOPHOTOS.GRAPHE-MOSAIQUAGE:graphe_bdortho", "CQL_FILTER": f"INTERSECTS(geom,POINT({lat} {lon}))"},
+    )  # fmt: skip
+    return max((f["properties"]["date_vol"][:10] for f in r.json().get("features") or [] if f["properties"].get("date_vol")), default=None)
+
+
+def _flown_es(c: httpx.Client, lat: float, lon: float) -> str | None:
+    d = 0.005
+    r = c.get(
+        "https://www.ign.es/wms-inspire/pnoa-ma",
+        params={"SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetFeatureInfo", "LAYERS": "OI.MosaicElement", "QUERY_LAYERS": "OI.MosaicElement", "STYLES": "",
+                "CRS": "EPSG:4326", "BBOX": f"{lat - d},{lon - d},{lat + d},{lon + d}", "WIDTH": 101, "HEIGHT": 101, "I": 50, "J": 50, "INFO_FORMAT": "text/plain"},
+    )  # fmt: skip
+    m = re.search(r"FECHA = '(\d{4}(?:-\d\d){0,2})'", r.text)
+    return m[1] if m else None
+
+
+FLOWN: dict[str, Callable[[httpx.Client, float, float], str | None]] = {"ortho-ch": _flown_ch, "ortho-fr": _flown_fr, "ortho-es": _flown_es}
+
+
+@functools.lru_cache(maxsize=512)
+def flown(key: str, lat: float, lon: float) -> str | None:
+    """Survey date as the agency gives it ("2024", "2023-07" or a full day), or None."""
+    if key not in FLOWN:
+        return None
+    try:
+        with client() as c:
+            return FLOWN[key](c, lat, lon)
+    except (httpx.HTTPError, ValueError, KeyError):
+        return None
+
+
+@functools.lru_cache(maxsize=512)
+def has_picture(url: str, x: int, y: int, z: int) -> bool:
+    """Is there a photo in this tile? Outside the country it is missing or one flat colour."""
+    with client() as c:
+        r = c.get(url.format(x=x, y=y, z=z))
+    if r.status_code in (400, 404, 204):
+        return False
+    r.raise_for_status()
+    try:
+        return float(np.asarray(Image.open(io.BytesIO(r.content)).convert("L"), float).std()) >= 1.0
+    except OSError:
+        return False
+
+
+def _mid(when: str) -> datetime:
+    """A date to sort by: the middle of the year or month when that is all we know."""
+    p = [int(x) for x in when.split("-")]
+    return datetime(p[0], p[1] if len(p) > 1 else 7, p[2] if len(p) > 2 else 15 if len(p) > 1 else 1, tzinfo=timezone.utc)
+
+
 class Ortho:
     """One national, live, view-only tile layer."""
 
@@ -149,26 +227,30 @@ class Ortho:
 
     def search(self, aoi: AOI, start: datetime, end: datetime, *, max_cloud: float | None = None, limit: int = 50) -> list[Scene]:
         now = datetime.now(timezone.utc)
-        if end < now - timedelta(days=1):
-            return []  # a live mosaic, not a dated archive
         lat, lon = aoi.center
-        if not self.layer.covers(lat, lon):
-            return []
         ly = self.layer
+        archive = end < now - timedelta(days=1)
+        if not ly.covers(lat, lon) or archive and ly.key not in FLOWN:
+            return []
+        if not has_picture(ly.url, *lonlat_to_tile(lon, lat, 16), 16):
+            return []
+        when = flown(ly.key, round(lat, 4), round(lon, 4))
+        if archive and not (when and start <= _mid(when) <= end):
+            return []  # the current mosaic, not an archive: only offered for the past if it was flown then
         return [
             Scene(
                 id=f"{ly.key}-current",
                 source=ly.key,
                 platform=ly.platform,
                 sensor="optical",
-                datetime=now,
+                datetime=_mid(when) if when else now,
                 gsd=ly.gsd,
                 bbox=aoi.bbox,
                 item_url=ly.info_url,
                 license=ly.license,
                 attribution=ly.attribution,
                 render=Render(kind="xyz", hrefs=[ly.url]),
-                extra={"live": True, "view_only": True, "max_zoom": ly.max_zoom},
+                extra={"live": True, "view_only": True, "max_zoom": ly.max_zoom, **({"survey": when} if when else {"undated": True})},
             )
         ]
 

@@ -8,6 +8,12 @@ You can ask it anything in plain language and click every claim back to its evid
 
 No accounts, no API keys, no paid data.
 
+![Crystal: one prompt, labelled pictures back](docs/crystal.jpg)
+
+**Lost in the menus? Use Crystal** (`http://127.0.0.1:8000/crystal`). One prompt. Type `ships off cuba`,
+`is the us about to strike cuba` or `planes at geneva airport`, watch the pictures being searched, and get
+labelled close-ups back. The map with all its views stays where it was.
+
 1. **Watches the world live.** News, military aircraft, ships, heat from
    orbit, earthquakes, storms, GPS jamming and internet outages become one ranked list of
    *situations*, each with a severity, a confidence and how unusual it is for that place.
@@ -117,7 +123,7 @@ public at any price. Oracle combines every free archive and picks the best:
 | `naip` | **30-60 cm** aerial | continental US | every 2-3 years | public domain |
 | `capella` | **0.5-1 m** radar | ~2,300 collects worldwide | irregular, 2020+ | CC BY 4.0 |
 | `openaerialmap` | **3-50 cm** drone and aerial | scattered, often disasters | irregular | CC BY 4.0 (most) |
-| `cems` | **0.3-1.5 m** optical | worldwide disaster/crisis activation areas (Copernicus EMS Rapid Mapping: WorldView, Pléiades Neo, Legion, GeoEye, SkySat) | one-off pre/post-event collects | Copernicus EMS / EC reuse notice |
+| `cems` | **0.4-4 m** optical, read from each file | worldwide disaster/crisis activation areas (Copernicus EMS Rapid Mapping: WorldView, Pléiades Neo, Legion, GeoEye, SkySat) | one-off pre/post-event collects | Copernicus EMS / EC reuse notice |
 | `ortho-fr`, `ortho-es`, `ortho-ch`, `ortho-at`, `ortho-nl`, `ortho-jp` | **8-50 cm** aerial | France, Spain, Switzerland, Austria, Netherlands, Japan (national orthophoto mosaics) | per national survey | open government licences, *view only* |
 | `sentinel-2` | 10 m optical | **everywhere**, land + coastal seas | **2-3 days**, 2015+ | Copernicus open |
 | `sentinel-1` | 10 m radar (through cloud, at night) | everywhere | 6-12 days, 2014+ | Copernicus open |
@@ -172,6 +178,45 @@ I/O-bound.
 
 Overrides: `ORACLE_DEVICE=cpu|mps|cuda:0`, `ORACLE_YOLO_MODEL=<weights>`,
 `ORACLE_DB=<path>`, `ORACLE_CACHE=<dir>`.
+
+## Crystal (`/crystal`)
+
+One prompt instead of twenty views. It reads fast lower-case typing, picks the instrument, and shows its work:
+each picture appears as it is searched and every find gets a box with its kind, size and confidence.
+Then a short answer, the evidence with its sources, what it can't tell you, and a sheet of close-ups. Scroll on
+the big picture to zoom, drag to move.
+
+| You type | Oracle does |
+|---|---|
+| `ships off cuba`, `boats in the black sea` | **Sweep**: every ship over 90 m in open water, from the newest clear pictures |
+| `is the us about to strike cuba` | **Flashpoint**: talk against movement, plus a sweep of the water around it |
+| `show me norfolk naval station`, `planes at geneva airport` | The sharpest free picture, with YOLO on it |
+| anything else | The full Oracle agent |
+
+"Live" means the detecting is live. The pictures are hours to months old, and each one carries its date.
+
+### Sweep
+
+Reads a whole coast at 20 m, keeps bright spots that stand alone, and checks the brightest 25 per picture at
+10 m. Most lone bright spots at sea are small clouds, surf or seaweed, so each find gets a ship score from its brightness, edge,
+colour and shape, fitted on 99 ships and 29 look-alikes labelled by eye. On examples it hadn't seen, 96 of 100
+rated 50% or more were ships. Checked by eye afterwards: 13 of 15 hits off Cuba and about 18 of 24 off Taiwan were ships;
+wind turbines, platforms and the odd cloud made up the rest. It needs about 3 GB of memory and 40 to 80 seconds.
+
+### Flashpoint
+
+Is it about to happen, or is it only talk? For one country it sets what people *say* (prediction markets, headlines)
+against what *moves* (warships reported nearby, military aircraft against Oracle's own earlier looks, GPS interference against the week
+before, internet outages), gives one verdict, and lists what it is blind to. The market price comes with a
+track record: of 55 past strike and invasion questions priced 10-30% six days before their deadline, 11 came
+true, from 6 separate crises (`python scripts/build_flash_track.py` rebuilds the table). Countries only: it names no targets
+and no unit positions.
+
+### YOLO on aerial photos
+
+France, Spain, Switzerland, Austria and the Netherlands publish open aerial photos of 8 to 30 cm. Crystal reads one
+square into memory, searches it and keeps only what it found. France pixelates its military sites in these photos; Oracle notices, says
+so and shows Esri's view instead.
 
 ## The console (`oracle serve`)
 
@@ -253,6 +298,8 @@ oracle fleet                                      # US carriers and amphibious s
 oracle berths    [HARBOUR] [--months 6] [-o x.png] # every hull in a naval harbour, over time
 
 # forecasts, dark ships, damage, clips
+oracle flash Cuba                                 # about to happen, or only talk?
+oracle coast Cuba                                  # every ship over 90 m off a whole country
 oracle tripwire  [--offline]                      # how deadly the next two weeks will be, 29 hotspots
 oracle dark      [WATER] [--passes 3]             # ships radar sees that don't broadcast
 oracle blast     WHERE DATE [-r 2]                # buildings that changed for good after a date
@@ -807,6 +854,10 @@ exists** is flagged dark.
 
 ## Limits (read before concluding anything)
 
+- **YOLO misses aircraft carriers.** Its training pictures hold almost none, and flat decks look like piers. At Norfolk
+  it boxed one of two. The berth log measures hulls instead and does see them.
+- **The sweep misses things too**: ships under 90 m, under cloud, near bright shores, and dim grey hulls under about
+  110 m. A moving ship is measured with part of its wake.
 - **Situations are news, sorted by machine.** Headlines can be wrong, mislocated or
   propaganda. Read the reports before you believe a dot.
 - **No feed is complete.** Many military aircraft fly without a transponder. Without a
@@ -863,7 +914,7 @@ exists** is flagged dark.
 
 ```
 pip install -e ".[dev]"
-pytest              # 193 offline tests: launches, orbits, radar noise, second ear, the Skeptic, the rule loop, shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
+pytest              # offline tests: Crystal, Flashpoint, the sweep, launches, orbits, radar noise, second ear, the Skeptic, the rule loop, shockwave, pulse, ripple, odds, black box, tripwire, dark ships, blast radar, clip check, live fusion, satellite verdict, free-LLM limits,
                     # detectors, tracker, events, AIS, store, API, briefs, orbits,
                     # STS/unusual-location, change classes, embeddings search/change/index,
                     # super-resolution tiling, aircraft-in-flight physics, agent loop (mocked

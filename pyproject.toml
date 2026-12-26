@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oracle-osint"
-version = "0.8.0"
+version = "0.9.0"
 description = "Free satellite OSINT: imagery search, foundation-model search, detection, change, tracking, super-resolution, aircraft in flight, and an evidence-citing investigation agent"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -59,6 +59,12 @@ ignore = ["E731"]
 "oracle/live/*.py" = ["E501"]
 "oracle/agent.py" = ["E501"]
 "oracle/clip.py" = ["E501"]
+"tests/test_round9.py" = ["E501"]
+"oracle/plain.py" = ["E501"]
+"oracle/tools.py" = ["E501"]
+"oracle/detect.py" = ["E501"]
+"oracle/sweep.py" = ["E501"]
+"oracle/sources/ortho.py" = ["E501"]
 "oracle/skyline.py" = ["E501"]
 "oracle/darkfleet.py" = ["E501"]
 "oracle/blast.py" = ["E501"]

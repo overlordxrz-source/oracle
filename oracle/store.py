@@ -456,7 +456,7 @@ class Store:
                     inv["status"],
                     inv.get("engine"),
                     inv.get("answer"),
-                    json.dumps({k: inv.get(k) for k in ("steps", "evidence", "provenance", "error")}, default=str),
+                    json.dumps({k: inv.get(k) for k in ("steps", "evidence", "frames", "provenance", "error")}, default=str),
                 ),
             )
 

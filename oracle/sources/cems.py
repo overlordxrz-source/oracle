@@ -1,4 +1,4 @@
-"""Copernicus EMS Rapid Mapping: free sub-metre optical COGs for disaster activations.
+"""Copernicus EMS Rapid Mapping: free optical COGs (0.4-4 m) for disaster activations.
 
 The Copernicus Emergency Management Service publishes, for every mapping activation
 (EMSRxxx), the pre/post-event satellite images it used as Cloud Optimized GeoTIFFs
@@ -6,6 +6,10 @@ in a public S3 bucket. That includes commercial sub-metre optical imagery
 (WorldView-3/Legion, Pléiades Neo, GeoEye-1, Pleiades, SkySat ...) over the affected
 areas (typically a few km to a few tens of km per AOI). It is free to view and reuse
 with attribution, and the catalog is exposed as a public REST API with no key.
+
+The published copies are usually coarser than the satellite: of 84 images from 45 activations measured
+in December 2026, a quarter had pixels under 1 m and half were 2 m or coarser. So the pixel size is read
+from each file, never assumed from the sensor's name.
 
 There is no imagery for arbitrary places or dates: only where and when CEMS has
 mapped a disaster. Coverage starts with the activations still listed by the API
@@ -19,6 +23,7 @@ import math
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
 import httpx
@@ -191,15 +196,60 @@ def _cog_for(product: dict, image: dict) -> str | None:
     return None
 
 
+def _pixel_m(href: str) -> float | None:
+    """Ground size of one pixel, from the file's own header."""
+    import rasterio
+    from rasterio.warp import transform
+
+    from ..config import configure_gdal
+
+    configure_gdal()
+    try:
+        with rasterio.open(href) as d:
+            if d.crs is None:
+                return None
+            x, y = d.transform @ (d.width / 2, d.height / 2)
+            _, (lat,) = transform(d.crs, "EPSG:4326", [x], [y])
+            k = 111_320 if d.crs.is_geographic else math.cos(math.radians(lat)) if d.crs.to_epsg() == 3857 else 1.0
+            return round(abs(d.transform.e) * k, 2)
+    except (rasterio.errors.RasterioError, ValueError):
+        return None
+
+
+def _true_size(scenes: list[Scene]) -> None:
+    """Replace the sensor's best resolution by what the published file holds."""
+    memo = CACHE / "pixels.json"
+    try:
+        known = json.loads(memo.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    new = [h for h in dict.fromkeys(s.render.hrefs[0] for s in scenes) if h not in known]
+    if new:
+        with ThreadPoolExecutor(8) as ex:
+            got = {h: m for h, m in zip(new, ex.map(_pixel_m, new), strict=True) if m}
+        known |= got
+        with _LOCK:
+            CACHE.mkdir(parents=True, exist_ok=True)
+            tmp = memo.with_suffix(".tmp")
+            tmp.write_text(json.dumps(known), encoding="utf-8")
+            tmp.replace(memo)
+    for s in scenes:
+        m = known.get(s.render.hrefs[0])
+        s.extra["sensor_gsd"] = s.gsd
+        s.gsd = max(s.gsd, m or 2.0)  # unread: assume the usual, not the best
+        if not m:
+            s.extra["gsd_assumed"] = True
+
+
 # ---- source ----------------------------------------------------------------------------------
 
 
 class CEMS:
     info = SourceInfo(
         key="cems",
-        name="Copernicus EMS Rapid Mapping (free sub-metre optical, activation areas)",
+        name="Copernicus EMS Rapid Mapping (free sharp optical, activation areas)",
         sensor="optical",
-        resolution="0.3-1.5 m optical (WorldView, Pleiades Neo, Legion, GeoEye, SkySat ...)",
+        resolution="0.4-4 m optical, as published (WorldView, Pleiades Neo, Legion ...)",
         coverage="worldwide disaster/crisis activation areas (EMSR, ~270 activations, 2024-present)",
         revisit="one-off pre/post-event collects per activation",
         license="Copernicus EMS / European Commission reuse notice (view with attribution)",
@@ -279,9 +329,12 @@ class CEMS:
                                         "aoi": aoi_d.get("name"),
                                         "resolution_class": cls,
                                         "view_only": False,
+                                        **({} if im.get("acquisitionTime") else {"time_from": "delivery, not capture"}),
                                     },
                                 )
                             )
         # newest first, and do not let one activation fill the whole result
         out.sort(key=lambda s: s.datetime, reverse=True)
-        return out[:limit]
+        out = out[:limit]
+        _true_size(out)
+        return out

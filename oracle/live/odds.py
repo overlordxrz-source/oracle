@@ -112,9 +112,12 @@ def fetch() -> list[dict]:
 
 
 def place(qs: list[dict]) -> list[dict]:
+    from .flashpoint import target
+
     g = gazetteer()
     for q in qs:
-        p = g.locate(q["question"]) or (g.locate(q["group"]) if q["group"] else None)
+        cc = target(q["question"])  # "Will the U.S. invade Cuba" belongs in Cuba
+        p = (g.country_place(cc) if cc else None) or g.locate(q["question"]) or (g.locate(q["group"]) if q["group"] else None)
         q["lat"], q["lon"], q["place"] = (round(p.lat, 3), round(p.lon, 3), p.label) if p else (None, None, "")
     return qs
 

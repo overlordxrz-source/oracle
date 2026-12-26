@@ -30,11 +30,39 @@ def test_ortho_layers_are_registered_and_cover_their_countries():
     assert not fr.search(AOI.from_point(48.8566, 2.3522), PAST, datetime(2024, 2, 1, tzinfo=timezone.utc))  # live, not archive
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    import oracle.sources.cems as cems_mod
+    import oracle.sources.ortho as ortho_mod
+
+    monkeypatch.setattr(ortho_mod, "has_picture", lambda url, x, y, z: True)
+    monkeypatch.setattr(ortho_mod, "flown", lambda key, lat, lon: {"ortho-fr": "2024-08-22", "ortho-ch": "2024"}.get(key))
+    monkeypatch.setattr(cems_mod, "_pixel_m", lambda href: 0.5)
+
+
+def test_ortho_says_when_it_was_flown_and_where_it_is_blank(monkeypatch):
+    import oracle.sources.ortho as ortho_mod
+
+    paris = AOI.from_point(48.8566, 2.3522)
+    fr = get("ortho-fr")
+    (s,) = fr.search(paris, PAST, NOW)
+    assert s.date == "2024-08-22"
+    # an old window gets it only if it was flown then
+    utc = timezone.utc
+    assert fr.search(paris, datetime(2024, 8, 1, tzinfo=utc), datetime(2024, 9, 1, tzinfo=utc))
+    assert not fr.search(paris, datetime(2023, 8, 1, tzinfo=utc), datetime(2023, 9, 1, tzinfo=utc))
+    (v,) = get("ortho-at").search(AOI.from_point(48.2, 16.37), PAST, NOW)
+    assert v.date == "undated"
+    # Brussels lies in the French box but has no French photo
+    monkeypatch.setattr(ortho_mod, "has_picture", lambda url, x, y, z: False)
+    assert not fr.search(AOI.from_point(50.85, 4.35), PAST, NOW)
+
+
 def test_ortho_scene_is_xyz_and_view_only():
     s = get("ortho-ch").search(AOI.from_point(46.948, 7.4474), PAST, NOW)[0]
     assert s.render.kind == "xyz" and s.extra["view_only"] is True
     assert s.render.hrefs[0].startswith("https://wmts.geo.admin.ch/")
-    assert s.extra["max_zoom"] == 21 and s.gsd == 0.1
+    assert s.extra["max_zoom"] == 20 and s.gsd == 0.1
     assert s.source == "ortho-ch"
 
 
@@ -101,9 +129,10 @@ FAKE_ACT = {
 }
 
 
-def test_cems_search_builds_scenes_from_activation(monkeypatch):
+def test_cems_search_builds_scenes_from_activation(monkeypatch, tmp_path):
     import oracle.sources.cems as cems_mod
 
+    monkeypatch.setattr(cems_mod, "CACHE", tmp_path)
     brief = {"code": "EMSR940", "activationTime": FAKE_ACT["activationTime"], "centroid": FAKE_ACT["centroid"]}
     monkeypatch.setattr(cems_mod, "_activations", lambda c: [brief])
     monkeypatch.setattr(cems_mod, "_detail", lambda c, code: FAKE_ACT)
@@ -112,7 +141,8 @@ def test_cems_search_builds_scenes_from_activation(monkeypatch):
     got = CEMS().search(aoi, dec, datetime(2026, 12, 31, tzinfo=timezone.utc))
     assert len(got) == 1  # Sentinel-2 image/layer is skipped
     s = got[0]
-    assert s.source == "cems" and s.platform == "WorldView-3" and s.gsd == 0.4
+    assert s.source == "cems" and s.platform == "WorldView-3"
+    assert s.gsd == 0.5 and s.extra["sensor_gsd"] == 0.4  # what the file holds, not the sensor's best
     assert s.render.kind == "rgb8" and s.render.hrefs[0].startswith("https://rapidmapping-viewer.s3.eu-west-1.amazonaws.com/EMSR940/")
     assert s.geometry["type"] == "Polygon" and s.bbox == pytest.approx((73.544941, 2.029902, 73.58373, 2.142923))
     assert "EMSR940" in s.extra["event"]

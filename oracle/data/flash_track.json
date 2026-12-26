@@ -1,0 +1,63 @@
+{
+ "days_before": 6,
+ "until": "2026-12-26",
+ "asked": 245,
+ "bins": [
+  {
+   "from": 0,
+   "to": 0.02,
+   "asked": 82,
+   "came_true": 0,
+   "mean_price": 0.01,
+   "episodes": 0
+  },
+  {
+   "from": 0.02,
+   "to": 0.05,
+   "asked": 45,
+   "came_true": 2,
+   "mean_price": 0.032,
+   "episodes": 2
+  },
+  {
+   "from": 0.05,
+   "to": 0.1,
+   "asked": 38,
+   "came_true": 1,
+   "mean_price": 0.072,
+   "episodes": 1
+  },
+  {
+   "from": 0.1,
+   "to": 0.3,
+   "asked": 55,
+   "came_true": 11,
+   "mean_price": 0.177,
+   "episodes": 6
+  },
+  {
+   "from": 0.3,
+   "to": 0.6,
+   "asked": 12,
+   "came_true": 6,
+   "mean_price": 0.416,
+   "episodes": 6
+  },
+  {
+   "from": 0.6,
+   "to": 0.9,
+   "asked": 7,
+   "came_true": 7,
+   "mean_price": 0.779,
+   "episodes": 6
+  },
+  {
+   "from": 0.9,
+   "to": 1.01,
+   "asked": 6,
+   "came_true": 6,
+   "mean_price": 0.942,
+   "episodes": 5
+  }
+ ]
+}

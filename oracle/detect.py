@@ -36,6 +36,9 @@ from .observations import VESSEL, Observation
 
 LARGE_M = 250.0  # carrier / VLCC / ULCV class
 MAX_HULL_M = 520.0  # the largest ships afloat are ~400 m; allow for wake / side-lobe inflation
+MAX_BEAM_M = 100.0  # a supercarrier's flight deck is 78 m; blur adds about two pixels
+MIN_STANDOUT = 10.0
+SURF_STEP = 0.02
 MEDIUM_M = (100.0, 220.0)  # destroyer / frigate / cruiser / supply ship class
 
 
@@ -61,6 +64,15 @@ class Detection:
     underway: bool | None = None
     course_deg: float | None = None
     wake_m: float | None = None
+    # Sentinel-2 only: peak near-infrared over the noise of the water within 250 m. Hulls in four busy
+    # harbours stay above ~12; wave crests on a windy day run 1-6.
+    standout: float | None = None
+    # Sentinel-2 only: how much the green of the water differs between the two long sides. Surf breaks
+    # where a reef meets deep water, so one side is turquoise and the other dark.
+    side_step: float | None = None
+    # Sentinel-2 only: near-infrared peak above the water (reflectance), and how steep the edge is against it.
+    peak: float | None = None
+    sharp: float | None = None
 
     @property
     def size_class(self) -> str:
@@ -167,7 +179,7 @@ class DetectionResult:
                     scene_id=self.scene.id,
                     source=self.scene.source,
                     detector="ships-" + ("s2" if self.scene.source == "sentinel-2" else "sar"),
-                    confidence=round(min(1.0, d.contrast / 30), 3),
+                    confidence=hull_p(d) or round(min(1.0, d.contrast / 30), 3),
                     length_m=d.length_m,
                     width_m=d.width_m,
                     axis_deg=d.heading_deg,
@@ -216,7 +228,10 @@ def detect_ships(
     else:
         raise ValueError(f"ship detection supports sentinel-2 and SAR scenes, not {scene.source}")
     if not include_shore:
-        res.detections = [d for d in res.detections if not d.near_shore]
+        kept = [d for d in res.detections if not d.near_shore]
+        res.detections = [d for d in kept if not _surf_or_swell(d) and not _cloud_or_weed(d)]
+        if n := len(kept) - len(res.detections):
+            res.warnings.append(f"left out {n} bright spots that look like waves, surf, small clouds or seaweed")
         _tag_task_groups(res.detections)
     return res
 
@@ -294,6 +309,8 @@ def _hull_like(d: Detection) -> bool:
     """
     if d.length_m >= 120 and d.width_m > 0.4 * d.length_m:
         return False
+    if d.width_m > MAX_BEAM_M:
+        return False
     if d.length_m >= 100:
         fill = d.area_m2 / (d.length_m * d.width_m)
         # Every cloud measured stayed under ~36 sigma; brighter blobs that wander are
@@ -308,6 +325,48 @@ def _hull_like(d: Detection) -> bool:
         if flat and (d.contrast < 10 or (d.contrast < 25 and d.width_m > 0.3 * d.length_m)):
             return False
     return True
+
+
+def _cloud_or_weed(d: Detection) -> bool:
+    """Lone puffs of cloud and rafts of seaweed, told from hulls by colour, edge and brightness.
+
+    Measured on 98 hulls in five areas and 32 look-alikes off Cuba and Jamaica: cloud is the same grey
+    in blue, red and near-infrared, soft-edged (0.24 against 0.36) and half as bright. Grey warships and
+    white boats are flat too, so being grey only counts together with a soft edge or a dim peak. The price:
+    a few dim grey hulls under about 110 m are lost. Foam lines go too.
+    """
+    e = d.excess
+    if not e or d.length_m < 70 or d.peak is None or d.sharp is None or not {"blue", "green", "red", "nir"} <= e.keys():
+        return False
+    if d.peak < 0.17 and e["blue"] < 0.05 * e["nir"] and e["green"] >= 0.95 * e["red"]:
+        return True  # green, no blue, dim: floating weed
+    blue = max(e["blue"], 1e-3)
+    grey = 0.8 < e["nir"] / blue < 1.25 and 0.8 < e["red"] / blue < 1.2
+    return grey and d.peak < 0.2 and (d.sharp < 0.3 or d.peak < 0.12)
+
+
+def hull_p(d: Detection) -> float | None:
+    """How likely this bright thing in open water is a ship, 70 m and up, on Sentinel-2.
+
+    A small logistic model on 99 ships and 29 look-alikes labelled by eye (five areas), both kinds weighted
+    the same. On examples it hadn't seen, 96 of 100 rated 0.5 or more were ships, and 1 of 23 rated under 0.2.
+    """
+    e = d.excess
+    if not e or d.length_m < 70 or d.peak is None or d.sharp is None or not {"blue", "red"} <= e.keys():
+        return None
+    tint = min(abs(math.log(min(max(e["red"] / max(e["blue"], 1e-3), 0.1), 10))), 1.2)
+    z = 0.992 + 3.681 * math.log(max(d.peak, 0.01) / 0.15) + 21.51 * (d.sharp - 0.3) - 0.476 * tint - 3.696 * min(d.width_m / d.length_m, 1)
+    return round(min(max(1 / (1 + math.exp(-z)), 0.01), 0.99), 2)
+
+
+def _surf_or_swell(d: Detection) -> bool:
+    if d.standout is not None and d.standout < MIN_STANDOUT:
+        return True
+    if d.side_step is None:
+        return False
+    e = d.excess or {}
+    foam = d.length_m >= 70 and {"nir", "blue"} <= e.keys() and e["nir"] < 1.1 * e["blue"]  # white, no paint
+    return d.side_step > (SURF_STEP / 2 if foam else SURF_STEP)
 
 
 def _s2_masks(nir: np.ndarray, green: np.ndarray | None, red: np.ndarray | None, scl: np.ndarray | None):
@@ -525,6 +584,7 @@ def _find_targets(
                 contrast=round(peak, 1),
                 near_shore=bool(near_land[sl][blob].any()),
                 excess=_ring_excess(aux, lab, i, sl, sea) if aux else None,
+                **(_surroundings(aux, lab, i, sl, sea, res, heading, width) if aux else {}),
                 wiggle_m=round(wiggle, 1),
                 **(_wake(aux, lab, i, sl, sea, res, heading, length, width) if aux and length >= 30 else {}),
             )
@@ -568,6 +628,42 @@ def _wake(aux: dict[str, np.ndarray], lab, i: int, sl: tuple, sea, res: float, a
     if w is None:
         return {}
     return {"underway": w.underway, "course_deg": w.course_deg, "wake_m": w.wake_m}
+
+
+def _surroundings(aux: dict[str, np.ndarray], lab: np.ndarray, i: int, sl: tuple, sea: np.ndarray, res: float, axis: float, width: float) -> dict:
+    """How a blob stands against the open water within 250 m (other bright spots stay in: a field of them is the noise)."""
+    if "nir" not in aux or "green" not in aux:
+        return {}
+    pad = max(int(250 / res), 6)
+    win = tuple(slice(max(s.start - pad, 0), s.stop + pad) for s in sl)
+    blob = lab[win] == i
+    nir, green = aux["nir"][win], aux["green"][win]
+    water = sea[win] & np.isfinite(nir) & np.isfinite(green) & ~ndimage.binary_dilation(blob, iterations=3)
+    if water.sum() < 100:
+        return {}
+    w = nir[water]
+    med = float(np.median(w))
+    noise = max(1.4826 * float(np.median(np.abs(w - med))), 0.0008)
+    peak = float(np.nanmax(nir[blob])) - med
+    out = {"standout": round(peak / noise, 1), "peak": round(peak, 4)}
+    # The edge of its bright core, not of the faint rim the threshold follows on calm water.
+    core = blob & (nir - med > 0.4 * peak)
+    if peak > 0 and core.any():
+        gy, gx = np.gradient(np.where(np.isfinite(nir), nir, med))
+        rim = ndimage.binary_dilation(core) & ~ndimage.binary_erosion(core)
+        out["sharp"] = round(float(np.percentile(np.hypot(gx, gy)[rim], 80)) / peak, 3)
+    rows, cols = np.nonzero(blob)
+    yy, xx = np.mgrid[: blob.shape[0], : blob.shape[1]]
+    a = math.radians(axis)
+    dy, dx = yy - rows.mean(), xx - cols.mean()
+    across = (dx * math.cos(a) + dy * math.sin(a)) * res
+    along = np.abs(dx * math.sin(a) - dy * math.cos(a)) * res
+    half = max(np.hypot(np.ptp(rows), np.ptp(cols)) * res / 2, 50)
+    near = water & (along <= half) & (np.abs(across) > width / 2 + 20) & (np.abs(across) < width / 2 + 140)
+    left, right = green[near & (across < 0)], green[near & (across > 0)]
+    if min(left.size, right.size) >= 20:
+        out["side_step"] = round(abs(float(np.median(left)) - float(np.median(right))), 4)
+    return out
 
 
 def _ring_excess(aux: dict[str, np.ndarray], lab: np.ndarray, i: int, sl: tuple, sea: np.ndarray) -> dict[str, float]:
@@ -614,4 +710,4 @@ def _subgrid(g: Grid, col: int, row: int, w: int, h: int) -> Grid:
     return Grid(g.crs, t, max(1, c1 - c0), max(1, r1 - r0))
 
 
-__all__ = ["Detection", "DetectionResult", "detect_ships"]
+__all__ = ["Detection", "DetectionResult", "detect_ships", "hull_p"]

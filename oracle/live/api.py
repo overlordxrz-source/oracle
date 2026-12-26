@@ -26,6 +26,27 @@ def world(limit: int = Query(60, le=300)) -> dict:
     return hub().world(limit)
 
 
+@router.get("/flash")
+def flash_board() -> dict:
+    """Crystal's opening line: where people bet on force, and the top of the live picture."""
+    from . import flashpoint
+
+    h = hub()
+    top = [{"id": s.id, "title": s.title, "place": s.place, "outlets": s.outlets, "lat": s.lat, "lon": s.lon} for s in h.situations[:5]]
+    return {"board": flashpoint.board(h), "top": top}
+
+
+@router.get("/flash/{country}")
+def flash_country(country: str) -> dict:
+    """Is it about to happen there, or only talk? 10-25 s."""
+    from . import flashpoint
+
+    try:
+        return flashpoint.assess(hub(), country)
+    except KeyError as exc:
+        raise HTTPException(404, str(exc.args[0])) from None
+
+
 @router.get("/movers")
 def live_movers(ships: bool = True, sky: bool = False) -> dict:
     h = hub()

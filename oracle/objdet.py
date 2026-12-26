@@ -24,7 +24,7 @@ import functools
 import math
 import os
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import numpy as np
@@ -110,6 +110,15 @@ def load_model(name: str = DEFAULT_MODEL):
 VEHICLE_GSD = 0.15
 FINE_CLASSES = {VEHICLE, LARGE_VEHICLE}
 COARSE_CLASSES = {AIRCRAFT, VESSEL, STORAGE_TANK, HELICOPTER, OTHER}
+# Hulls over 200 m don't fit the window at 0.75 m/px: at Norfolk a 1.5 m pass adds a 333 m carrier and a
+# 211 m ship. Carriers' flat decks are still missed more often than not; the training set hardly has any.
+HULL_GSD = 1.5
+HULL_MIN_M = 100.0
+
+
+def trusted(o: Observation, res: float, keep: set[str] | None) -> bool:
+    """Is this pass the one to believe for this kind and size of object?"""
+    return (keep is None or o.cls in keep) and (res != HULL_GSD or keep is None or (o.length_m or 0) >= HULL_MIN_M)
 
 
 @contextlib.contextmanager
@@ -133,8 +142,8 @@ def _weights_in_cache():
 
 def default_scales(scene_gsd: float, vehicles: bool = True) -> list[tuple[float, set[str] | None]]:
     if scene_gsd <= 0.7:
-        coarse = [(max(0.75, scene_gsd), COARSE_CLASSES)]
-        return ([(VEHICLE_GSD, FINE_CLASSES)] if vehicles else []) + coarse
+        coarse = [(HULL_GSD, {VESSEL}), (max(0.75, scene_gsd), COARSE_CLASSES)]
+        return coarse + ([(VEHICLE_GSD, FINE_CLASSES)] if vehicles else [])  # ships and aircraft first, cars last
     return [(scene_gsd, None)]
 
 
@@ -152,10 +161,12 @@ def detect_objects(
     max_pixels: int = 20000,
     batch: int = 4,
     vehicles: bool = True,
+    on: Callable[[list[Observation], float], None] | None = None,
 ) -> list[Observation]:
     """Run YOLO over ``aoi`` in ``scene``. ``classes`` filters canonical classes.
 
-    ``vehicles=False`` skips the expensive car pass (upsampled to 0.13 m/px)."""
+    ``vehicles=False`` skips the expensive car pass (upsampled to 0.13 m/px).
+    ``on(found, share)`` hears about new boxes while YOLO is still going, with the share of the picture done."""
     if scene.sensor != "optical" or scene.render.kind == "xyz":
         raise ValueError(f"object detection needs downloadable optical imagery, not {scene.source}")
     if scene.gsd > 2.0:
@@ -186,8 +197,9 @@ def detect_objects(
             tile=tile,
             overlap=overlap,
             batch=batch,
+            on=on and (lambda new, share, res=res, keep=keep: on([o for o in new if trusted(o, res, keep)], share)),
         )
-        obs += [o for o in found if keep is None or o.cls in keep]
+        obs += [o for o in found if trusted(o, res, keep)]
     obs = dedupe(obs)
     if classes:
         wanted = set(classes)
@@ -208,6 +220,7 @@ def detect_array(
     tile: int = 1024,
     overlap: int = 160,
     batch: int = 4,
+    on: Callable[[list[Observation], float], None] | None = None,
 ) -> list[Observation]:
     """Tile an RGBA array on ``grid``, run YOLO and georeference the boxes."""
     yolo = load_model(model)
@@ -232,12 +245,15 @@ def detect_array(
         todo.append((r0, c0, img))
     if pick_device() != "cpu":
         batch = max(batch, 8)
+    elif on:
+        batch = 1  # someone is watching: show each piece as it is done
     log(f"  yolo: {len(todo)} tile(s) of {tile}px at {grid.res:.2f} m/px on {pick_device()}")
     half = overlap // 2
     for i in range(0, len(todo), batch):
         chunk = todo[i : i + batch]
         jobs.progress(f"{i * 100 // len(todo)}%")
         results = yolo.predict([t[2] for t in chunk], imgsz=tile, conf=conf, verbose=False, device=pick_device())
+        before = len(out)
         for (r0, c0, _), res in zip(chunk, results, strict=True):
             # keep boxes whose centre is in this tile's core, so overlaps don't double count
             lo_r, lo_c = (half if r0 > 0 else 0), (half if c0 > 0 else 0)
@@ -248,6 +264,8 @@ def detect_array(
                 if not (lo_c <= cx < hi_c and lo_r <= cy < hi_r):
                     continue
                 out.append(_to_obs(det, r0, c0, grid, to_wgs, scene_id, source, time, det_name))
+        if on:
+            on(out[before:], min((i + batch) / len(todo), 1.0))
     return out
 
 

@@ -45,7 +45,7 @@ def _table(scenes, n: int) -> None:
     for i, s in enumerate(scenes[:n]):
         cloud = "" if s.cloud_cover is None else f"{s.cloud_cover:.0f}%"
         cov = f"{s.extra.get('coverage', 1) * 100:.0f}%"
-        when = f"{s.datetime:%Y-%m-%d %H:%M}"
+        when = f"{s.date:<16}" if s.extra.get("undated") or s.extra.get("survey") else f"{s.datetime:%Y-%m-%d %H:%M}"
         print(f"{i:>3}  {s.source:<11} {when} {_fmt_gsd(s.gsd):>6} {cloud:>5} {cov:>5}  {s.platform[:12]:<12} {s.id}")
 
 
@@ -205,7 +205,8 @@ def cmd_index(args) -> None:
 def cmd_serve(args) -> None:
     from .server import run
 
-    print(f"Oracle on http://{args.host}:{args.port}")
+    print(f"Oracle map  http://{args.host}:{args.port}")
+    print(f"Crystal     http://{args.host}:{args.port}/crystal")
     run(args.host, args.port)
 
 

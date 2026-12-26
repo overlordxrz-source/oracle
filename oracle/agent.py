@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import llm
+from .plain import proper, route
 from .store import Store
 from .tools import TOOLS, Toolbox, ToolError
 
@@ -146,6 +147,7 @@ class Investigation:
     error: str | None = None
     finished: str | None = None
     toolbox: Toolbox | None = None
+    quick: dict = field(default_factory=dict)  # what the obvious tool returned
 
     def to_dict(self) -> dict:
         ev = self.toolbox.evidence if self.toolbox else {}
@@ -158,7 +160,8 @@ class Investigation:
             "engine": self.engine,
             "steps": self.steps,
             "answer": self.answer,
-            "evidence": {k: v.to_dict() for k, v in ev.items()},
+            "evidence": {k: v.to_dict() for k, v in list(ev.items())},
+            "frames": json.loads(json.dumps(self.toolbox.frames)) if self.toolbox else [],
             "provenance": self.provenance,
             "error": self.error,
         }
@@ -200,6 +203,7 @@ def investigate(
     register(inv)
     store.save_investigation(inv.to_dict())
     try:
+        inv.question = proper(inv.question)
         if BOUNDARY.search(inv.question):
             inv.engine, inv.status, inv.answer = "boundary", "declined", BOUNDARY_ANSWER
         elif use_llm is False:
@@ -631,6 +635,9 @@ def _scan(inv: Investigation, on_step) -> None:
     """First look, before any model: the live tools this question obviously needs."""
     if not _live_on():
         return
+    if quick := route(inv.question):  # one obvious instrument: use it before anything else
+        inv.quick = _quick(inv, on_step, *quick)
+        return
     q, want = inv.question, intents(inv.question)
     place = _known_place(q)
     todo: list[tuple[str, dict]] = []
@@ -761,8 +768,61 @@ def moment(q: str) -> tuple[datetime | None, bool, str]:
     return None, False, q
 
 
+# Countries without a sea: no point searching their coast for ships.
+_LANDLOCKED = set(
+    "AF AM AZ AT BY BT BO BW BF BI CF TD CZ ET HU KZ XK KG LA LS LI LU MW ML MD MN NP NE MK PY RW SM RS SK SS CH TJ TM UG UZ VA ZM ZW SZ AD".split()
+)
+
+
+def _quick(inv: Investigation, on_step, tool: str, args: dict) -> dict[str, dict | None]:
+    """Run the obvious tool. For "is a strike coming" also look at the water off that country, at the same time."""
+    from .gazetteer import gazetteer
+
+    todo = [(tool, args)]
+    if tool == "flashpoint":
+        cc = next((k for k, v in gazetteer().countries.items() if v == args["country"]), "")
+        if cc not in _LANDLOCKED:
+            todo.append(("sweep_ships", {"where": args["country"]}))
+    with ThreadPoolExecutor(len(todo)) as ex:
+        got = list(ex.map(lambda t: _run_tool(inv, on_step, *t), todo))
+    return {t[0]: r[0] for t, r in zip(todo, got, strict=True)}
+
+
+def _quick_answer(inv: Investigation, got: dict[str, dict | None]) -> None:
+    """The answer to a one-tool question: the finding, what stands behind it, what it can't tell."""
+    ev = inv.toolbox.evidence
+    top, facts, gaps = [], [], []
+    if f := got.get("flashpoint"):
+        top.append(f"{f['country']}: **{f['verdict']}**. {f['line']} [{f['evidence']}]")
+        facts += [f"{ev[i].summary} [{i}]" for i in f["facts"]]
+        gaps.append("What this can't see: " + "; ".join(b[0].lower() + b[1:] for b in f["blind"]) + ".")
+    if s := got.get("sweep_ships"):
+        top.append(f"{ev[s['evidence']].summary}. [{s['evidence']}]")
+        gaps += s["gaps"]
+    if "sharpest_look" in got and got["sharpest_look"]:
+        top.append(f"{got['sharpest_look']['text']} [{got['sharpest_look']['evidence']}]")
+        gaps.append("Sharp free pictures are dated: this is that place on that day, not now.")
+        gaps.append("YOLO misses things: flat-deck ships such as aircraft carriers, and aircraft under nets or in shelters.")
+    for s in inv.steps:
+        if s.get("status") == "error" and not top:
+            top.append(f"That didn't work: {s['summary']}")
+        elif s.get("status") == "error":
+            gaps.append(f"{s['tool'].replace('_', ' ')} gave no answer: {s['summary']}")
+    inv.answer = "\n".join(
+        ["**Bottom line**", *(f"- {t}" for t in top or ["No answer from the tools that fit this."])]
+        + (["", "**Evidence**", *(f"- {t}" for t in facts)] if facts else [])
+        + ["", "**Confidence and gaps**", *(f"- {t}" for t in gaps)]
+    )
+
+
 def _specialist(inv: Investigation, on_step) -> bool:
     """Questions one instrument answers outright. True if it did, with the answer written."""
+    if quick := route(inv.question):
+        inv.engine = "playbook"
+        done = {s["tool"] for s in inv.steps if s.get("type") == "tool"}  # the scan may have run it already
+        got = inv.quick if quick[0] in done else _quick(inv, on_step, *quick)
+        _quick_answer(inv, got)
+        return True
     q, call = inv.question, None
     t, clock, rest = moment(q)
     if _BLAST.search(q) and t and (place := extract_place(rest)):

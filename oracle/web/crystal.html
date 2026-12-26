@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crystal</title>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="/static/crystal.css">
+</head>
+<body>
+<header>
+  <b>CRYSTAL</b>
+  <span id="state" role="status">ready</span>
+  <time id="clock"></time>
+  <a href="/">Oracle map</a>
+</header>
+<main>
+  <section id="log" aria-live="polite">
+    <div id="intro">
+      <h1>Ask for a place, a ship, a strike.</h1>
+      <div id="tries"></div>
+      <div id="now"></div>
+    </div>
+  </section>
+  <aside id="scope" aria-label="Viewer">
+    <figure id="view"><div id="stage"><div id="pic"></div><svg id="marks" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="tags"></div></div><div id="zoom"><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out" disabled>−</button></div><i class="c tl"></i><i class="c tr"></i><i class="c bl"></i><i class="c br"></i></figure>
+    <div id="under"><dl id="facts"></dl><canvas id="world" aria-label="Where it is"></canvas></div>
+  </aside>
+</main>
+<form id="ask">
+  <label for="q">&gt;</label>
+  <input id="q" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ships off cuba" autofocus>
+  <button id="go">Run</button>
+</form>
+<script src="/static/crystal.js"></script>
+</body>
+</html>

@@ -22,6 +22,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 
 from .geo import AOI, parse_aoi
 from .live.tools import LIVE_TOOLS, LiveTools
@@ -288,6 +289,7 @@ class Toolbox(LiveTools):
         self.scenes: dict[str, Scene] = {}
         self._lock = threading.Lock()
         self._tl = threading.local()
+        self.frames: list[dict] = []  # pictures being searched, with boxes as they are found (Crystal shows them live)
 
     # ---------------------------------------------------------------- evidence
     def add(self, kind: str, tool: str, summary: str, **kw: Any) -> str:
@@ -302,6 +304,30 @@ class Toolbox(LiveTools):
     def collected(self) -> list[str]:
         """Evidence ids registered by the last call() on this thread."""
         return list(getattr(self._tl, "ids", None) or [])
+
+    # ---------------------------------------------------------------- live pictures
+    def frame(self, scene: Scene, lat: float, lon: float, size_m: float, kind: str, note: str = "", px: int = 640) -> dict:
+        """Open a live picture: ``size_m`` across, centred on a point. Boxes are added with ``box``."""
+        f = {
+            "id": 0, "kind": kind, "note": note, "source": scene.source, "gsd": scene.gsd, "time": scene.datetime.isoformat(timespec="minutes"), "scene": scene.id,
+            "lat": round(lat, 5), "lon": round(lon, 5), "size_m": round(size_m), "done": 0.0, "boxes": [],
+            "img": f"/api/scenes/{quote(scene.id, safe='')}/chip.png?lat={lat:.6f}&lon={lon:.6f}&size_m={size_m:.0f}&px={px}",
+        }  # fmt: skip
+        with self._lock:
+            f["id"] = len(self.frames) + 1
+            self.frames.append(f)
+        return f
+
+    @staticmethod
+    def box(f: dict, o: Any, label: str, conf: float | None, axis: float | None = None, course: float | None = None) -> None:
+        """Mark one find on a live picture. Positions are shares of its width, so any size of screen works."""
+        k = 111_320 * math.cos(math.radians(f["lat"]))
+        w = max(o.length_m or 0, 4.0)
+        f["boxes"].append({
+            "x": round(0.5 + (o.lon - f["lon"]) * k / f["size_m"], 4), "y": round(0.5 - (o.lat - f["lat"]) * 110_574 / f["size_m"], 4),
+            "l": round(w / f["size_m"], 5), "w": round(max(getattr(o, "width_m", 0) or w / 3, 2.0) / f["size_m"], 5), "axis": axis,
+            "label": label, "conf": conf, "length_m": round(w), "width_m": round(getattr(o, "width_m", 0) or 0), "lat": round(o.lat, 5), "lon": round(o.lon, 5), "course": course,
+        })  # fmt: skip
 
     # ---------------------------------------------------------------- dispatch
     def call(self, name: str, args: dict) -> dict:
@@ -503,8 +529,13 @@ class Toolbox(LiveTools):
         if scene.source not in ("sentinel-2", "sentinel-1") and scene.sensor != "sar":
             raise ToolError(f"detect_ships runs on sentinel-2 or radar scenes, not {scene.source}")
         t = time.time()
+        self.store.add_scene(scene)  # so the picture can be shown while it is searched
+        f = self.frame(scene, *aoi.center, max(aoi.size_km()) * 1000, "scan", "looking for ships", px=1024)
         res = detect_ships(scene, aoi)
         obs = res.observations()
+        for o in sorted(obs, key=lambda o: -(o.length_m or 0))[:150]:
+            self.box(f, o, "ship", o.confidence, o.axis_deg, o.course_deg)
+        f["done"] = 1.0
         name = self._site_for(site, aoi, "maritime")
         self.store.add_scene(scene)
         n = self.store.add_observations(obs, name)
@@ -572,7 +603,19 @@ class Toolbox(LiveTools):
         aoi = self._aoi(where, radius_km, 0.5, 1.5)
         scene = self._scene_for(aoi, scene_id, date, ["maxar", "naip", "umbra", "capella"], optical_hr=True)
         t = time.time()
-        obs = detect_objects(scene, aoi, classes=classes or None, prompts=prompts or None)
+        self.store.add_scene(scene)
+        f = self.frame(scene, *aoi.center, max(aoi.size_km()) * 1000, "yolo", "YOLO is looking", px=1280)
+
+        def seen(new: list, share: float) -> None:
+            for o in new:
+                self.box(f, o, o.attrs.get("label") or o.cls, o.confidence, o.axis_deg)
+            f["done"] = round(share, 2)
+
+        obs = detect_objects(scene, aoi, classes=classes or None, prompts=prompts or None, on=seen)
+        f["boxes"] = []
+        for o in obs:  # the final list: doubles from overlapping pieces removed
+            self.box(f, o, o.attrs.get("label") or o.cls, o.confidence, o.axis_deg)
+        f["done"] = 1.0
         name = self._site_for(site, aoi, "ground")
         self.store.add_scene(scene)
         n = self.store.add_observations(obs, name)

@@ -384,7 +384,61 @@ def cmd_rules(a: argparse.Namespace) -> None:
         print(f"  {r['text']}. Fired {r['fired']} times, came true {r['came_true']}, usual would be {r['usual_would_be']}.")
 
 
+def cmd_flash(args) -> None:
+    from . import flashpoint, odds
+    from .hub import hub, ready_hub
+
+    h = hub() if not args.country else ready_hub()
+    if not args.country:
+        if not h.db.get("odds"):
+            odds.update(h)
+        for r in flashpoint.board(h, 20):
+            print(f"{r['country']:<24} {r['p']:>4.0%}  {r['day_move'] * 100:+4.0f} pt  {r['question']}")
+        return
+    d = flashpoint.assess(h, " ".join(args.country))
+    print(f"{d['country'].upper()}: {d['verdict']}. {d['line']}\n")
+    if q := d["talk"]["lead"]:
+        print(f"talk      {q['question']} {q['p']:.0%} ({q['by']})")
+        if r := d["talk"]["record"]:
+            print(f"          of {r['asked']} past questions priced like this, {r['came_true']} came true")
+    for k, rows in (("fighting", d["fighting"]), ("reported", d["movement"]["reported"]), ("talk", d["talk"]["stories"])):
+        for x in rows[:4]:
+            print(f"{k:<9} {x['title']} ({x['outlets']})")
+    for x in d["movement"]["sensed"]:
+        print(f"sensed    {x}")
+    print("blind to  " + "; ".join(d["blind"]))
+
+
+def cmd_coast(args) -> None:
+    from ..detect import hull_p
+    from ..gazetteer import gazetteer
+    from ..imagery import NoData
+    from ..plain import proper
+    from ..sweep import sweep
+
+    try:
+        r = sweep(proper(" ".join(args.where)), args.days)
+    except NoData as exc:
+        raise SystemExit(str(exc)) from None
+    print(f"{len(r.hits)} ships of 90 m or more off {r.name}, {len(r.scenes)} pictures, {r.seconds:.0f} s")
+    for x in r.hits:
+        d = x.ship
+        way = f"heading {d.course_deg:03.0f}" if d.course_deg is not None else ""
+        near = gazetteer().near(d.lat, d.lon)[0]
+        print(f"{d.lat:9.4f} {d.lon:10.4f}  {d.length_m:4.0f} x {d.width_m:3.0f} m  {hull_p(d) or 0:4.0%}  {x.scene.datetime:%d %b %H:%M}  {way:<12} {near}")
+    print(f"{r.cloudy} of {r.tiles} map squares too cloudy, {r.skipped} left out for time, {r.unchecked} fainter spots not checked")
+
+
 def register(sub) -> None:
+    sp = sub.add_parser("flash", help="is a strike or invasion about to happen to a country, or is it only talk?")
+    sp.add_argument("country", nargs="*", help="leave out for the countries people are betting on")
+    sp.set_defaults(fn=cmd_flash)
+
+    sp = sub.add_parser("coast", help="every big ship off a whole country, sea or strait, from the newest clear pictures")
+    sp.add_argument("where", nargs="+")
+    sp.add_argument("--days", type=float, default=10)
+    sp.set_defaults(fn=cmd_coast)
+
     sp = sub.add_parser("listen", help="did seismometers feel an explosion near here around this time?")
     sp.add_argument("where", help="lat,lon or a place")
     sp.add_argument("when", help="roughly when, UTC, e.g. 2020-08-04T15:05Z")

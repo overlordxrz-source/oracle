@@ -89,8 +89,11 @@ def read_href(
     grid: Grid,
     bands: list[int],
     resampling: Resampling = Resampling.bilinear,
+    light: bool = False,
 ) -> np.ndarray:
-    """Read ``bands`` of one raster onto ``grid``. Returns float32 (bands, h, w); NaN = no data."""
+    """Read ``bands`` of one raster onto ``grid``. Returns float32 (bands, h, w); NaN = no data.
+
+    ``light`` reads at the grid's own resolution instead of twice finer: a quarter of the data and memory."""
     out = np.full((len(bands), grid.height, grid.width), np.nan, dtype=np.float32)
     with rasterio.open(href) as src:
         sb = transform_bounds(grid.crs, src.crs, *grid.bounds, densify_pts=21)
@@ -103,7 +106,7 @@ def read_href(
         win = Window(c0, r0, c1 - c0, r1 - r0)
         # Read no finer than ~2x the target resolution so GDAL serves it from overviews.
         dst_res_in_src = (sb[2] - sb[0]) / grid.width
-        factor = dst_res_in_src / abs(src.res[0]) / 2
+        factor = dst_res_in_src / abs(src.res[0]) / (1 if light else 2)
         factor = 1.0 if factor < 1.25 else factor  # no overview would serve it; averaging that little only blurs
         ow, oh = max(1, round(win.width / factor)), max(1, round(win.height / factor))
         if factor == 1.0 and ow * oh > BIG_READ_PX and href.startswith(("http", "/vsi")):

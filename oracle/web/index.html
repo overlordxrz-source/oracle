@@ -922,6 +922,8 @@ async function loadNextLooks() {
     $("#nextlooks").innerHTML = `<div class="cap" style="margin-top:12px">Next free looks</div><div class="nl">${rows.map((p) => `<span>${esc(p.family)}</span><span>${esc(p.satellite)}</span><span>${esc(hm(p.time))}Z</span>`).join("")}</div>`;
   } catch {}
 }
+/* When a scene was taken: aerial surveys give a year or a month, some give nothing. */
+const sday = (s) => (s.extra?.undated ? "no date given" : s.extra?.survey || day(s.datetime)), shm = (s) => (s.extra?.undated || s.extra?.survey ? sday(s) : hm(s.datetime) + "Z");
 function renderResults() {
   if (!S.scenes.length) { $("#results").innerHTML = `<div class="empty">No imagery for this area and window. Try "All".</div>`; return; }
   $("#results").innerHTML = S.scenes.map((s, i) => {
@@ -931,7 +933,7 @@ function renderResults() {
     const thumb = s.thumbnail && /^https:/.test(s.thumbnail) && !/\.tif/.test(s.thumbnail) ? `style="background-image:url('${esc(s.thumbnail)}')"` : "";
     const canDetect = s.spec && (s.source === "sentinel-2" || s.sensor === "sar" || (s.sensor === "optical" && s.gsd <= 1));
     return `<div class="item ${i === S.cur ? "sel" : ""}" data-i="${i}"><div class="thumbrow"><div class="thumb" ${thumb}>${thumb ? "" : s.sensor === "sar" ? "SAR" : "EO"}</div><div style="min-width:0">
-      <div class="t"><span class="tag">${esc(s.source)}</span><b>${esc(day(s.datetime))}</b><span class="r">${fmtGsd(s.gsd)}</span></div>
+      <div class="t"><span class="tag">${esc(s.source)}</span><b>${esc(sday(s))}</b><span class="r">${fmtGsd(s.gsd)}</span></div>
       <div class="m">${esc(s.platform)}${cloud}${cov}${ctx ? " · " + esc(ctx) : ""}</div>
       <div class="acts">${canDetect ? `<button class="btn sm" data-a="detect">${s.source === "sentinel-2" || s.sensor === "sar" ? "Find ships" : "Detect objects"}</button>` : ""}${s.source === "sentinel-2" && s.spec ? `<button class="btn sm" data-a="enhance" title="AI super-resolution to 2.5 m (SEN2SR) - for viewing, not evidence">Enhance ×4</button><button class="btn sm" data-a="air" title="aircraft in flight, from the band timing">Planes in flight</button>` : ""}${s.spec ? `<button class="btn sm" data-a="png">PNG</button><button class="btn sm" data-a="tif">GeoTIFF</button>` : ""}${s.item_url ? `<a class="btn sm" style="text-decoration:none;line-height:24px" target="_blank" rel="noopener" href="${esc(s.item_url)}">Source ↗</a>` : ""}</div>
     </div></div></div>`;
@@ -961,7 +963,7 @@ function viewScene(i, keepPrev = false) {
   map.addLayer({ id: "scene", type: "raster", source: "scene", paint: { "raster-opacity": +$("#opacity").value, "raster-fade-duration": 0 } }, "aoi");
   map.getSource("footprint").setData(s.geometry ? { type: "Feature", geometry: s.geometry } : FC());
   $("#hud").style.display = "block";
-  $("#hudt").textContent = `${s.source} · ${hm(s.datetime)}Z · ${s.platform} · ${fmtGsd(s.gsd)}`;
+  $("#hudt").textContent = `${s.source} · ${shm(s)} · ${s.platform} · ${fmtGsd(s.gsd)}`;
   $$("#results .item").forEach((c) => c.classList.toggle("sel", +c.dataset.i === i));
   $(`#results .item[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
   renderTimeline();
@@ -1021,14 +1023,14 @@ function renderTimeline() {
   });
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.innerHTML = out;
-  $("#tlinfo").textContent = S.cur >= 0 ? `${S.cur + 1}/${S.scenes.length} · ${day(S.scenes[S.cur].datetime)}` : `${S.scenes.length} scenes`;
+  $("#tlinfo").textContent = S.cur >= 0 ? `${S.cur + 1}/${S.scenes.length} · ${sday(S.scenes[S.cur])}` : `${S.scenes.length} scenes`;
 }
 $("#tl").addEventListener("click", (e) => { const i = e.target.dataset?.i; if (i != null) viewScene(+i); });
 $("#tl").addEventListener("mousemove", (e) => {
   const i = e.target.dataset?.i, tip = $("#tip");
   if (i == null) { tip.style.display = "none"; return; }
   const s = S.scenes[+i];
-  tip.innerHTML = `${esc(s.source)} · ${esc(hm(s.datetime))}Z · ${fmtGsd(s.gsd)}${s.cloud_cover != null ? " · " + Math.round(s.cloud_cover) + "% cloud" : ""}`;
+  tip.innerHTML = `${esc(s.source)} · ${esc(shm(s))} · ${fmtGsd(s.gsd)}${s.cloud_cover != null ? " · " + Math.round(s.cloud_cover) + "% cloud" : ""}`;
   tip.style.display = "block"; tip.style.left = e.clientX + 12 + "px"; tip.style.top = e.clientY - 34 + "px";
 });
 $("#tl").addEventListener("mouseleave", () => ($("#tip").style.display = "none"));

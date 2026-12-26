@@ -544,7 +544,7 @@ def _airborne(aoi: AOI, scene_dict: dict | None) -> dict:
 
 @router.get("/scenes/{scene_id}/chip.png")
 def scene_chip(
-    scene_id: str, lat: float, lon: float, size_m: float = Query(800, ge=50, le=10000), px: int = Query(384, ge=64, le=1024)
+    scene_id: str, lat: float, lon: float, size_m: float = Query(800, ge=50, le=130000), px: int = Query(384, ge=64, le=1280)
 ) -> Response:
     return Response(_chip_png(scene_id, lat, lon, size_m, px), media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 

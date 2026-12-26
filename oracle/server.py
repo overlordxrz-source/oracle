@@ -103,6 +103,12 @@ def index() -> str:
     return (WEB / "index.html").read_text(encoding="utf-8")
 
 
+@app.get("/crystal", response_class=HTMLResponse)
+def crystal() -> str:
+    """One prompt, pictures back. The map at / stays as it is."""
+    return (WEB / "crystal.html").read_text(encoding="utf-8")
+
+
 app.mount("/static", StaticFiles(directory=WEB), name="static")
 
 

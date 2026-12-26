@@ -291,7 +291,8 @@ def test_yolo_postprocessing_geometry_and_dedupe():
     dup = Observation(**{**o.__dict__, "id": "", "confidence": 0.5, "lat": o.lat + 1e-6})
     car = Observation(**{**o.__dict__, "id": "", "cls": VEHICLE})
     assert {x.cls for x in dedupe([o, dup, car])} == {AIRCRAFT, VEHICLE} and len(dedupe([o, dup, car])) == 2
-    assert default_scales(0.3)[0][0] < 0.2 and default_scales(1.0) == [(1.0, None)]
+    assert default_scales(0.3)[-1][0] < 0.2  # cars come last: slowest, and rarely the point
+    assert default_scales(0.3, vehicles=False) == default_scales(0.3)[:-1] and default_scales(1.0) == [(1.0, None)]
 
 
 def test_wake_gives_direction_of_travel():
